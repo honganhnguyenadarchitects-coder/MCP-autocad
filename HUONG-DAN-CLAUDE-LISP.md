@@ -39,7 +39,7 @@ Mỗi lần `CLAUDE` là **một nhóm undo**: gõ `U` một lần là huỷ to�
 **Add...** → chọn `...\MCP-autocad\lisp-code\claude.lsp` → **Close**. Từ nay mỗi bản vẽ mở ra đều có lệnh `CLAUDE`.
 
 **Cách 2, acaddoc.lsp:** mở (hoặc tạo) file `acaddoc.lsp` trong thư mục Support của AutoCAD, ví dụ
-`%APPDATA%\Autodesk\AutoCAD 2024\R24.3\enu\Support\acaddoc.lsp`, thêm dòng (dùng dấu `/`):
+`%APPDATA%\Autodesk\AutoCAD 2023\R24.2\enu\Support\acaddoc.lsp`, thêm dòng (dùng dấu `/`):
 
 ```lisp
 (load "C:/MCP/MCP-autocad/lisp-code/claude.lsp")
