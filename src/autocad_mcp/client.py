@@ -40,7 +40,12 @@ async def get_backend() -> AutoCADBackend:
 
         backend_name = detect_backend()
 
-        if backend_name == "file_ipc":
+        if backend_name == "com":
+            from autocad_mcp.backends.com_backend import ComBackend
+            from autocad_mcp.config import COM_LAUNCH
+
+            backend = ComBackend(launch=COM_LAUNCH)
+        elif backend_name == "file_ipc":
             from autocad_mcp.backends.file_ipc import FileIPCBackend
 
             backend = FileIPCBackend()
@@ -81,7 +86,7 @@ def _error(e: Exception, context: str = "") -> str:
     if 'worker' in msg_lower or 'handoff' in msg_lower or 'reconcile' in msg_lower:
         hint = "Inspect system worker observe and system desktop. Preserve pending receipts; reconcile before starting a fresh worker. Never replay an uncertain request."
     elif "window not found" in msg_lower or "no autocad" in msg_lower:
-        hint = "AutoCAD LT is not running or no drawing is open. Start AutoCAD and open a .dwg file."
+        hint = "AutoCAD is not running or no drawing is open. Start AutoCAD and open a .dwg file."
     elif "timeout" in msg_lower:
         hint = "Stop mutations. Inspect system desktop and reconcile the pending request and touched handles before any further dispatch. Do not retry or send ESC automatically."
     elif "not supported" in msg_lower or "backend" in msg_lower:

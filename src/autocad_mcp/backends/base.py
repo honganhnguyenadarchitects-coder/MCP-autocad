@@ -92,6 +92,10 @@ class AutoCADBackend(ABC):
     async def drawing_open(self, path: str) -> CommandResult:
         return CommandResult(ok=False, error="Not supported on this backend")
 
+    async def set_dimension_scale(self, scale: float) -> CommandResult:
+        """Set the overall dimension scale (DIMSCALE) so dimensions read well at drawing scale."""
+        return await self.execute_lisp(f'(setvar "DIMSCALE" {float(scale)})')
+
     # --- Undo / Redo ---
 
     async def undo(self) -> CommandResult:

@@ -1,5 +1,8 @@
 # AutoCAD MCP Server
 
+> 🇻🇳 **Hướng dẫn cài đặt và sử dụng bằng tiếng Việt: [HUONG-DAN-CAI-DAT.md](HUONG-DAN-CAI-DAT.md)**
+> Cài nhanh trên Windows: tải ZIP, giải nén, nhấp đúp `cai-dat.bat`.
+
 ## PuranOS role and current scope
 
 This is an active drawing-automation integration used alongside the PuranOS engineering workflow. AutoCAD LT and headless DXF are distinct backends with the platform requirements below. The current guarded revision helpers operate on an explicitly identified working drawing; engineering basis, canonical equipment records and release decisions live in the wider workflow.
@@ -15,10 +18,11 @@ Two backends, one API:
 
 | Backend | Runtime | Requires AutoCAD? | Screenshot |
 |---------|---------|-------------------|------------|
+| **COM** | Windows Python + pywin32 | Yes — full AutoCAD (not LT), any recent version | Win32 PrintWindow |
 | **File IPC** | Windows Python | Yes — AutoCAD LT 2024+ (Windows) | Win32 PrintWindow |
 | **ezdxf** | Any platform | No (headless) | matplotlib render |
 
-The server exposes **8 consolidated tools** (`drawing`, `entity`, `layer`, `block`, `annotation`, `pid`, `view`, `system`) over the MCP stdio transport. An MCP client (Claude Desktop, Claude Code, etc.) connects and drives AutoCAD through natural-language requests.
+The server exposes **9 consolidated tools** (`drawing`, `entity`, `layer`, `block`, `annotation`, `pid`, `architecture`, `view`, `system`) over the MCP stdio transport. An MCP client (Claude Desktop, Claude Code, etc.) connects and drives AutoCAD through natural-language requests.
 
 ## Prerequisites (File IPC backend)
 
@@ -92,7 +96,17 @@ Add to your MCP client configuration (e.g. Claude Desktop `claude_desktop_config
 **Key points:**
 
 - The `command` must point to the **Windows Python** inside the project venv (not WSL python).
-- `AUTOCAD_MCP_BACKEND` can be `auto` (default — tries File IPC, falls back to ezdxf), `file_ipc` (requires AutoCAD), or `ezdxf` (headless only).
+- `AUTOCAD_MCP_BACKEND` can be `auto` (default — tries full AutoCAD over COM, then AutoCAD LT over File IPC, then falls back to ezdxf), `com` (full AutoCAD; starts it if needed unless `AUTOCAD_MCP_COM_LAUNCH=0`), `file_ipc` (AutoCAD LT), or `ezdxf` (headless only).
+
+### Architectural tool
+
+`architecture` draws plan elements from the same backend API, so it works on COM, File IPC and ezdxf:
+`setup` (standard layers + DIMSCALE), `wall` (centreline path with doors/windows/openings cut in, optional hatch),
+`room`, `grid` (axes with bubbles and dimension chains), `columns`, `room_label` (name + area), `dimension_chain`
+and `area`. Units are millimetres and angles degrees. See the tool docstring for the data shapes.
+
+On Windows, `install.ps1` (or double-click `cai-dat.bat`) installs uv, syncs the environment and
+registers the server in Claude Desktop.
 
 #### Running from WSL
 

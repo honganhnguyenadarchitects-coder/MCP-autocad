@@ -15,7 +15,10 @@ LISP_DIR = Path(__file__).resolve().parent.parent.parent / "lisp-code"
 IPC_DIR = Path(os.environ.get("AUTOCAD_MCP_IPC_DIR", "C:/temp"))
 
 # Backend selection
-BACKEND_DEFAULT = "auto"  # auto | file_ipc | ezdxf
+BACKEND_DEFAULT = "auto"  # auto | com | file_ipc | ezdxf
+
+# COM backend: start AutoCAD automatically when AUTOCAD_MCP_BACKEND=com and none is running
+COM_LAUNCH = os.environ.get("AUTOCAD_MCP_COM_LAUNCH", "1").lower() not in ("0", "false", "no")
 
 # IPC timeout (seconds), clamped to [1, 300]
 IPC_TIMEOUT = max(1.0, min(300.0, float(os.environ.get("AUTOCAD_MCP_IPC_TIMEOUT", "30.0"))))
@@ -70,9 +73,23 @@ def _write_debug_snapshot(backend_env: str):
         pass
 
 
-def detect_backend() -> str:
-    """Return the backend name to use: 'file_ipc' or 'ezdxf'.
+def _com_available(launch: bool = False) -> bool:
+    """True when a full AutoCAD answers over COM (AutoCAD LT has no COM automation)."""
+    if not WIN32_AVAILABLE:
+        return False
+    try:
+        from autocad_mcp.backends.com_backend import get_autocad_app
 
+        return get_autocad_app(launch=launch) is not None
+    except Exception as exc:  # pragma: no cover - Windows only
+        log.info("com_probe_failed", error=str(exc))
+        return False
+
+
+def detect_backend() -> str:
+    """Return the backend name to use: 'com', 'file_ipc' or 'ezdxf'.
+
+    auto: full AutoCAD over COM -> AutoCAD LT over File IPC -> headless ezdxf (DXF).
     Raises RuntimeError with actionable message if explicit backend fails.
     """
     backend_env = _current_backend_env()
@@ -80,6 +97,23 @@ def detect_backend() -> str:
 
     if backend_env == "ezdxf":
         return "ezdxf"
+
+    if backend_env == "com":
+        if not WIN32_AVAILABLE:
+            raise RuntimeError(
+                "AUTOCAD_MCP_BACKEND=com requires Windows Python with pywin32. "
+                "Use AUTOCAD_MCP_BACKEND=ezdxf for headless DXF output."
+            )
+        if _com_available(launch=COM_LAUNCH):
+            return "com"
+        raise RuntimeError(
+            "AUTOCAD_MCP_BACKEND=com but AutoCAD did not answer over COM. Start full AutoCAD "
+            "(AutoCAD LT has no COM; use AUTOCAD_MCP_BACKEND=file_ipc for LT)."
+        )
+
+    if backend_env == "auto" and _com_available(launch=False):
+        log.info("autocad_com_found")
+        return "com"
 
     if backend_env in ("auto", "file_ipc"):
         if WIN32_AVAILABLE:
