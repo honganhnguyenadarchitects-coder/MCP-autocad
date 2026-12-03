@@ -101,6 +101,12 @@ Giá trị `AUTOCAD_MCP_BACKEND`: `auto` (mặc định), `com` (bắt buộc Au
 - Giới hạn hiện tại: các bức tường vẽ bằng **các lệnh khác nhau** sẽ không tự cắt nhau tại chỗ giao chữ T
   (dùng `TRIM` hoặc vẽ tường bao bằng một đường kín, tường ngăn vẽ sau).
 
+## 4b. Gọi Claude ngay trong AutoCAD (lệnh CLAUDE)
+
+Không muốn chuyển qua lại Claude Desktop? Nạp `lisp-code\claude.lsp` rồi gõ **`CLAUDE`** trên dòng lệnh AutoCAD,
+viết yêu cầu, Claude vẽ luôn vào bản vẽ. Cần AutoCAD bản đầy đủ và API key của Anthropic
+(`cai-dat.bat` sẽ hỏi). Chi tiết: **[HUONG-DAN-CLAUDE-LISP.md](HUONG-DAN-CLAUDE-LISP.md)**.
+
 ## 5. Xử lý sự cố
 
 | Hiện tượng | Cách xử lý |
