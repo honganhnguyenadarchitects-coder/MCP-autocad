@@ -1,6 +1,8 @@
 # AutoCAD MCP Server
 
 > 🇻🇳 **Hướng dẫn cài đặt và sử dụng bằng tiếng Việt: [HUONG-DAN-CAI-DAT.md](HUONG-DAN-CAI-DAT.md)**
+>
+> 🇻🇳 **Lệnh `CLAUDE` ngay trong AutoCAD (AutoLISP, không cần Claude Desktop): [HUONG-DAN-CLAUDE-LISP.md](HUONG-DAN-CLAUDE-LISP.md)**
 > Cài nhanh trên Windows: tải ZIP, giải nén, nhấp đúp `cai-dat.bat`.
 
 ## PuranOS role and current scope
