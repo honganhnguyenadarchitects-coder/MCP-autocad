@@ -132,6 +132,34 @@ class EzdxfBackend(AutoCADBackend):
                 result[name] = None
         return CommandResult(ok=True, payload=result)
 
+    async def set_dimension_scale(self, scale: float) -> CommandResult:
+        if not self._doc:
+            return CommandResult(ok=False, error="No document open")
+        self._doc.header["$DIMSCALE"] = float(scale)
+        iso25 = {"dimtxt": 2.5, "dimasz": 2.5, "dimexo": 0.625, "dimexe": 1.25, "dimgap": 0.625}
+        for style in self._doc.dimstyles:
+            style.dxf.dimscale = float(scale)
+            for key, value in iso25.items():
+                if not style.dxf.hasattr(key):
+                    style.dxf.set(key, value)
+        return CommandResult(ok=True, payload={"DIMSCALE": float(scale)})
+
+    def _ensure_linetype(self, linetype: str | None) -> str:
+        """Return a linetype name that exists in the document (loading a standard one if needed)."""
+        if not linetype or linetype.upper() in ("CONTINUOUS", "BYLAYER", "BYBLOCK"):
+            return linetype or "Continuous"
+        if linetype in self._doc.linetypes:
+            return linetype
+        try:
+            from ezdxf.tools.standards import linetypes
+            for name, desc, pattern in linetypes():
+                if name.upper() == linetype.upper():
+                    self._doc.linetypes.add(name, pattern=pattern, description=desc)
+                    return name
+        except Exception:
+            pass
+        return "Continuous"
+
     # --- Entity operations ---
 
     async def create_line(self, x1, y1, x2, y2, layer=None) -> CommandResult:
@@ -376,7 +404,7 @@ class EzdxfBackend(AutoCADBackend):
         if name in self._doc.layers:
             return CommandResult(ok=True, payload={"name": name, "existed": True})
         color_int = self._color_to_int(color)
-        self._doc.layers.add(name, color=color_int, linetype=linetype)
+        self._doc.layers.add(name, color=color_int, linetype=self._ensure_linetype(linetype))
         return CommandResult(ok=True, payload={"name": name, "color": color_int})
 
     async def layer_set_current(self, name) -> CommandResult:
@@ -392,7 +420,13 @@ class EzdxfBackend(AutoCADBackend):
         if color is not None:
             layer.color = self._color_to_int(color)
         if linetype is not None:
-            layer.dxf.linetype = linetype
+            layer.dxf.linetype = self._ensure_linetype(linetype)
+        if lineweight is not None:
+            try:
+                value = float(str(lineweight).lower().replace("mm", ""))
+                layer.dxf.lineweight = int(round(value * 100)) if value < 3 else int(value)
+            except ValueError:
+                pass
         return CommandResult(ok=True, payload={"name": name})
 
     async def layer_freeze(self, name) -> CommandResult:
@@ -518,8 +552,9 @@ class EzdxfBackend(AutoCADBackend):
         })
         return CommandResult(ok=True, payload={"entity_type": "TEXT", "handle": e.dxf.handle})
 
-    async def create_dimension_linear(self, x1, y1, x2, y2, dim_x, dim_y) -> CommandResult:
+    async def create_dimension_linear(self, x1, y1, x2, y2, dim_x, dim_y, layer=None) -> CommandResult:
         try:
+            self._ensure_layer(layer)
             # Like DIMLINEAR: a dim line beside the points (outside their x-span, inside their
             # y-span) is vertical, above/below is horizontal; otherwise follow the longer extent.
             beside = not min(x1, x2) <= dim_x <= max(x1, x2)
@@ -533,9 +568,10 @@ class EzdxfBackend(AutoCADBackend):
                 p1=(x1, y1),
                 p2=(x2, y2),
                 angle=90 if vertical else 0,
+                dxfattribs={"layer": layer or "0"},
             )
             dim.render()
-            return CommandResult(ok=True, payload={"entity_type": "DIMENSION"})
+            return CommandResult(ok=True, payload={"entity_type": "DIMENSION", "handle": dim.dimension.dxf.handle})
         except Exception as ex:
             return CommandResult(ok=False, error=str(ex))
 
@@ -748,6 +784,8 @@ class EzdxfBackend(AutoCADBackend):
     def _color_to_int(color: str | int) -> int:
         if isinstance(color, int):
             return color
+        if str(color).strip().isdigit():
+            return int(str(color).strip())
         color_map = {
             "red": 1, "yellow": 2, "green": 3, "cyan": 4,
             "blue": 5, "magenta": 6, "white": 7, "grey": 8, "gray": 8,

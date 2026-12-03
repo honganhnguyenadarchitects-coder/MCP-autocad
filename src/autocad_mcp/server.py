@@ -1,6 +1,6 @@
-"""AutoCAD MCP Server v3.1 — 8 consolidated tools with operation dispatch.
+"""AutoCAD MCP Server — consolidated tools with operation dispatch.
 
-Tools: drawing, entity, layer, block, annotation, pid, view, system
+Tools: drawing, entity, layer, block, annotation, pid, architecture, view, system
 """
 
 from __future__ import annotations
@@ -407,6 +407,110 @@ async def pid(
     else:
         return _json({"error": f"Unknown pid operation: {operation}"})
 
+    return await add_screenshot_if_available(result, include_screenshot)
+
+
+# ==========================================================================
+# 6b. architecture — Walls, doors, windows, grids, columns, rooms
+# ==========================================================================
+
+
+@mcp.tool(annotations={"title": "Architectural Drawing (Kien truc)", "readOnlyHint": False}, structured_output=False)
+@_safe("architecture")
+async def architecture(
+    operation: str,
+    data: dict | None = None,
+    include_screenshot: bool = False,
+) -> ToolResult:
+    """Architectural plan drawing (ve mat bang kien truc). Units: mm, angles: degrees.
+
+    Operations:
+      setup        — Create standard layers A-TUONG, A-COT, A-CUA, A-TRUC, A-KICHTHUOC, A-CHU,
+                     A-THIETBI, A-HATCH-TUONG and set DIMSCALE. data: {dim_scale?: 100}
+      wall         — Wall from a centreline path, doors/windows cut in.
+                     data: {points: [[x,y],...], thickness?: 200, closed?: false,
+                            justify?: center|left|right, hatch?: "SOLID"|"ANSI31"|null,
+                            openings?: [{segment: 0-based index, offset: mm from segment start,
+                                         width, type: door|window|opening, swing?: left|right,
+                                         hinge?: start|end, double?: bool, label?: "D1"}]}
+      room         — Rectangular room on wall centrelines. data: {x, y, width, depth,
+                     wall_thickness?: 200, name?, hatch?, openings?: [{side: bottom|right|top|left,
+                     offset: mm from left/bottom end, width, type, swing?: in|out, hinge?: start|end,
+                     double?, label?}]}
+      grid         — Grid axes 1,2,3 (vertical) and A,B,C (horizontal) with bubbles and dimensions.
+                     data: {x_spacings: [3600, 4200], y_spacings: [4500, 3000], origin?: [0,0],
+                            extension?: 2000, bubble_radius?: 400, dimensions?: true, both_ends?: false,
+                            x_labels?, y_labels?}
+      columns      — Rectangular columns. data: {positions?: [[x,y],...] | x_spacings+y_spacings+origin
+                     (all grid intersections), size_x?: 220, size_y?, fill?: "SOLID"|null}
+      room_label   — Room name + area. data: {points: [[x,y],...], name, text_height?: 300, unit?: mm}
+      dimension_chain — Continuous dims. data: {points: [[x,y],...], direction: x|y, at: y (or x) of dim line}
+      area         — Area/centroid of a polygon. data: {points, unit?: mm} (no drawing)
+
+    Tip: call setup once per drawing first. Walls do not auto-trim T-junctions between
+    separate wall calls; draw an outer wall as one closed path, then partitions.
+    """
+    from autocad_mcp import architecture as arch
+
+    data = data or {}
+
+    if operation == "area":
+        area = arch.polygon_area(data["points"])
+        unit = data.get("unit", "mm")
+        factor = 1e6 if unit == "mm" else 1e4 if unit == "cm" else 1.0
+        return _json({"ok": True, "payload": {"area_m2": round(area / factor, 4),
+                                               "centroid": list(arch.polygon_centroid(data["points"]))}})
+
+    backend = await get_backend()
+    from autocad_mcp.backends.base import CommandResult
+
+    if operation == "setup":
+        layers = await arch.setup_layers(backend)
+        dim = await backend.set_dimension_scale(float(data.get("dim_scale", 100)))
+        result = CommandResult(ok=all(r["ok"] for r in layers), payload={
+            "layers": layers, "dim_scale": dim.ok and float(data.get("dim_scale", 100)),
+            **({"dim_scale_error": dim.error} if not dim.ok else {}),
+        })
+        return await add_screenshot_if_available(result, include_screenshot)
+
+    if operation == "wall":
+        prims = arch.wall_primitives(
+            data["points"], data.get("thickness", 200), data.get("closed", False),
+            data.get("justify", "center"), data.get("openings"),
+            layer=data.get("layer", arch.LAYER_WALL), hatch=data.get("hatch"),
+        )
+    elif operation == "room":
+        prims = arch.room_primitives(
+            data["x"], data["y"], data["width"], data["depth"], data.get("wall_thickness", 200),
+            data.get("openings"), data.get("name"), data.get("hatch"),
+            data.get("text_height", 300), data.get("unit", "mm"),
+        )
+    elif operation == "grid":
+        prims = arch.grid_primitives(
+            data["x_spacings"], data["y_spacings"], tuple(data.get("origin", (0, 0))),
+            data.get("extension", 2000), data.get("bubble_radius", 400), data.get("text_height"),
+            data.get("x_labels"), data.get("y_labels"), data.get("dimensions", True),
+            data.get("both_ends", False),
+        )
+    elif operation == "columns":
+        positions = data.get("positions")
+        if not positions:
+            ox, oy = data.get("origin", (0, 0))
+            xs = arch.grid_positions(data.get("x_spacings", []), ox)
+            ys = arch.grid_positions(data.get("y_spacings", []), oy)
+            positions = [[x, y] for y in ys for x in xs]
+        prims = arch.column_primitives(positions, data.get("size_x", 220), data.get("size_y"),
+                                       data.get("fill", "SOLID"))
+    elif operation == "room_label":
+        prims = arch.room_label_primitives(data["points"], data["name"], data.get("text_height", 300),
+                                           data.get("unit", "mm"), data.get("show_area", True),
+                                           position=data.get("position"))
+    elif operation == "dimension_chain":
+        prims = arch.dimension_chain(data["points"], data.get("direction", "x"), data["at"])
+    else:
+        return _json({"error": f"Unknown architecture operation: {operation}"})
+
+    result = await arch.draw(backend, prims)
     return await add_screenshot_if_available(result, include_screenshot)
 
 
