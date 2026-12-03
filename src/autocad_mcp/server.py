@@ -515,6 +515,96 @@ async def architecture(
 
 
 # ==========================================================================
+# 6c. trien_khai — Construction drawings + drawing QA/QC (Tu ve CAD trien khai)
+# ==========================================================================
+
+
+@mcp.tool(annotations={"title": "Construction Drawings and QA/QC (Tu ve CAD trien khai)", "readOnlyHint": False},
+          structured_output=False)
+@_safe("trien_khai")
+async def trien_khai(
+    operation: str,
+    data: dict | None = None,
+    include_screenshot: bool = False,
+) -> ToolResult:
+    """Construction drawings from sketch data, counter plan/elevation, and drawing QA/QC.
+    Units: mm. Layers follow NCS v5 (A-WALL, A-FLOR-CSWK, A-ANNO-DIMS, A-ANNO-NOTE,
+    A-ANNO-NPLT non-plotting, ...). Drawing works on COM, AutoCAD LT and DXF alike.
+
+    Operations:
+      setup            — Create NCS layers (with EN/VI descriptions). Call once per drawing.
+      check_dimensions — data: {overall_mm, segments_mm: [...], tolerance_mm?: 2}. No drawing.
+      sketch_plan      — Rectangle from sketch numbers, checked first; discrepancies are written
+                         on A-ANNO-NPLT. data: {width_mm, depth_mm, wall_thickness_mm?: 110,
+                         segments_x_mm?, segments_y_mm?, notes?: [..], origin?: [0,0],
+                         element?: wall|counter, tolerance_mm?: 2, text_height?: 120,
+                         dimensions?: true, output_dxf?: path}
+      counters         — Counter modules in plan + front elevation. data: {modules: [{code, name_en,
+                         name_vi?, x_mm, y_mm, w_mm, d_mm, h_mm, customer_side?: front|back|left|right,
+                         recess_type?: overhang|toe_kick|none, recess_depth_mm?, recess_height_mm?}],
+                         elevation_offset_mm?: 4000, text_height?: 100, output_dxf?: path}
+      qc_rules         — The QA/QC checklist (EN/VI). data: {check?: auto|review}. Apply the
+                         "review" rules while reading the drawing PDFs.
+      qc_check         — Check numeric rules. data: {seats_total, toilet_rooms, toilets_separate?,
+                         extra_fixtures?, aisles?: [{name, clear_width_mm}], counters?: [{code,
+                         recess_type, recess_depth_mm}], parking?: {motorbike, car}}
+      issue_log        — Export findings. data: {findings: [...], out_json, out_table?: .xlsx|.csv}
+                         Each finding: issue_id, category (2D-3D|2D-MEP|FUNCTION|OUTDOOR|SPEC),
+                         severity (High|Medium|Low), sheet_ref, page (1-based PDF page), location,
+                         description_en, description_vi, recommendation_en, recommendation_vi, box?
+      markup_pdf       — Add findings to a PDF as real comments. data: {input_pdf, output_pdf,
+                         findings}; box = [x0,y0,x1,y1] in PDF points (top-left origin).
+    """
+    from autocad_mcp import tu_ve_cad_trien_khai as tk
+
+    data = data or {}
+
+    if operation == "check_dimensions":
+        return _json({"ok": True, "payload": tk.validate_chain(
+            data["overall_mm"], data["segments_mm"], data.get("tolerance_mm", 2.0))})
+    if operation == "qc_rules":
+        return _json({"ok": True, "payload": {"rules": tk.qc_rules(data.get("check")),
+                                               "categories": tk.CATEGORIES}})
+    if operation == "qc_check":
+        issues = tk.qc_check_layout(data)
+        return _json({"ok": True, "payload": {"issues": issues, "count": len(issues)}})
+    if operation == "issue_log":
+        return _json({"ok": True, "payload": tk.export_issue_log(
+            data["findings"], data["out_json"], data.get("out_table"))})
+    if operation == "markup_pdf":
+        return _json({"ok": True, "payload": tk.markup_pdf(
+            data["input_pdf"], data["output_pdf"], data["findings"])})
+
+    backend = await get_backend()
+    from autocad_mcp.backends.base import CommandResult
+
+    if operation == "setup":
+        layers = await tk.setup(backend)
+        result = CommandResult(ok=all(r["ok"] for r in layers), payload={"layers": layers})
+        return await add_screenshot_if_available(result, include_screenshot)
+
+    if operation == "sketch_plan":
+        prims, report = tk.sketch_plan(
+            data["width_mm"], data["depth_mm"], data.get("wall_thickness_mm", 110.0),
+            data.get("segments_x_mm"), data.get("segments_y_mm"), data.get("notes"),
+            tuple(data.get("origin", (0.0, 0.0))), data.get("element", "wall"),
+            data.get("tolerance_mm", 2.0), data.get("text_height", 120.0), data.get("dimensions", True),
+        )
+    elif operation == "counters":
+        prims, report = tk.counter_modules(
+            data["modules"], data.get("elevation_offset_mm", 4000.0), data.get("text_height", 100.0),
+            data.get("top_thickness_mm", 40.0), data.get("dimensions", True),
+        )
+    else:
+        return _json({"error": f"Unknown trien_khai operation: {operation}"})
+
+    await tk.setup(backend)
+    result = await tk.draw(backend, prims, data.get("output_dxf"))
+    result.payload["report"] = report
+    return await add_screenshot_if_available(result, include_screenshot)
+
+
+# ==========================================================================
 # 7. view — Viewport and screenshot
 # ==========================================================================
 

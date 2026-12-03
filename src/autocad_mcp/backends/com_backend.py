@@ -524,6 +524,16 @@ class ComBackend(AutoCADBackend):
             return CommandResult(ok=True, payload={"name": name})
         return self._wrap(run)
 
+    async def layer_set_extras(self, name, plottable=None, description=None) -> CommandResult:
+        def run():
+            lay = self._doc.Layers.Item(name)
+            if plottable is not None:
+                self._call(lambda: setattr(lay, "Plottable", bool(plottable)))
+            if description is not None:
+                self._call(lambda: setattr(lay, "Description", description))
+            return CommandResult(ok=True, payload={"name": name})
+        return self._wrap(run)
+
     def _layer_flag(self, name, prop, value, key) -> CommandResult:
         def run():
             lay = self._doc.Layers.Item(name)
