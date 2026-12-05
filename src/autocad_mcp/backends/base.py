@@ -188,6 +188,13 @@ class AutoCADBackend(ABC):
     async def layer_set_properties(self, name: str, color: str | int | None = None, linetype: str | None = None, lineweight: str | None = None) -> CommandResult:
         return CommandResult(ok=False, error="Not supported on this backend")
 
+    async def layer_set_extras(self, name: str, plottable: bool | None = None, description: str | None = None) -> CommandResult:
+        """Set plot on/off and the layer description. Default: plot flag via -LAYER (LISP backends)."""
+        if plottable is None:
+            return CommandResult(ok=True, payload={"name": name, "note": "description not supported on this backend"})
+        flag = "_P" if plottable else "_N"
+        return await self.execute_lisp(f'(command "_.-LAYER" "_P" "{flag}" "{name}" "")')
+
     async def layer_freeze(self, name: str) -> CommandResult:
         return CommandResult(ok=False, error="Not supported on this backend")
 

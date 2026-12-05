@@ -515,6 +515,278 @@ async def architecture(
 
 
 # ==========================================================================
+# 6c. trien_khai — Construction drawings + drawing QA/QC (Tu ve CAD trien khai)
+# ==========================================================================
+
+
+@mcp.tool(annotations={"title": "Construction Drawings and QA/QC (Tu ve CAD trien khai)", "readOnlyHint": False},
+          structured_output=False)
+@_safe("trien_khai")
+async def trien_khai(
+    operation: str,
+    data: dict | None = None,
+    include_screenshot: bool = False,
+) -> ToolResult:
+    """Construction drawings from sketch data, counter plan/elevation, and drawing QA/QC.
+    Units: mm. Layers follow NCS v5 (A-WALL, A-FLOR-CSWK, A-ANNO-DIMS, A-ANNO-NOTE,
+    A-ANNO-NPLT non-plotting, ...). Drawing works on COM, AutoCAD LT and DXF alike.
+
+    Operations:
+      setup            — Create NCS layers (with EN/VI descriptions). Call once per drawing.
+      check_dimensions — data: {overall_mm, segments_mm: [...], tolerance_mm?: 2}. No drawing.
+      sketch_plan      — Rectangle from sketch numbers, checked first; discrepancies are written
+                         on A-ANNO-NPLT. data: {width_mm, depth_mm, wall_thickness_mm?: 110,
+                         segments_x_mm?, segments_y_mm?, notes?: [..], origin?: [0,0],
+                         element?: wall|counter, tolerance_mm?: 2, text_height?: 120,
+                         dimensions?: true, output_dxf?: path}
+      counters         — Counter modules in plan + front elevation. data: {modules: [{code, name_en,
+                         name_vi?, x_mm, y_mm, w_mm, d_mm, h_mm, customer_side?: front|back|left|right,
+                         recess_type?: overhang|toe_kick|none, recess_depth_mm?, recess_height_mm?}],
+                         elevation_offset_mm?: 4000, text_height?: 100, output_dxf?: path}
+      qc_rules         — The QA/QC checklist (EN/VI). data: {check?: auto|review}. Apply the
+                         "review" rules while reading the drawing PDFs.
+      qc_check         — Check numeric rules. data: {seats_total, toilet_rooms, toilets_separate?,
+                         extra_fixtures?, aisles?: [{name, clear_width_mm}], counters?: [{code,
+                         recess_type, recess_depth_mm}], parking?: {motorbike, car}}
+      issue_log        — Export findings. data: {findings: [...], out_json, out_table?: .xlsx|.csv}
+                         Each finding: issue_id, category (2D-3D|2D-MEP|FUNCTION|OUTDOOR|SPEC),
+                         severity (High|Medium|Low), sheet_ref, page (1-based PDF page), location,
+                         description_en, description_vi, recommendation_en, recommendation_vi, box?
+      markup_pdf       — Add findings to a PDF as real comments. data: {input_pdf, output_pdf,
+                         findings}; box = [x0,y0,x1,y1] in PDF points (top-left origin).
+    """
+    from autocad_mcp import tu_ve_cad_trien_khai as tk
+
+    data = data or {}
+
+    if operation == "check_dimensions":
+        return _json({"ok": True, "payload": tk.validate_chain(
+            data["overall_mm"], data["segments_mm"], data.get("tolerance_mm", 2.0))})
+    if operation == "qc_rules":
+        return _json({"ok": True, "payload": {"rules": tk.qc_rules(data.get("check")),
+                                               "categories": tk.CATEGORIES}})
+    if operation == "qc_check":
+        issues = tk.qc_check_layout(data)
+        return _json({"ok": True, "payload": {"issues": issues, "count": len(issues)}})
+    if operation == "issue_log":
+        return _json({"ok": True, "payload": tk.export_issue_log(
+            data["findings"], data["out_json"], data.get("out_table"))})
+    if operation == "markup_pdf":
+        return _json({"ok": True, "payload": tk.markup_pdf(
+            data["input_pdf"], data["output_pdf"], data["findings"])})
+
+    backend = await get_backend()
+    from autocad_mcp.backends.base import CommandResult
+
+    if operation == "setup":
+        layers = await tk.setup(backend)
+        result = CommandResult(ok=all(r["ok"] for r in layers), payload={"layers": layers})
+        return await add_screenshot_if_available(result, include_screenshot)
+
+    if operation == "sketch_plan":
+        prims, report = tk.sketch_plan(
+            data["width_mm"], data["depth_mm"], data.get("wall_thickness_mm", 110.0),
+            data.get("segments_x_mm"), data.get("segments_y_mm"), data.get("notes"),
+            tuple(data.get("origin", (0.0, 0.0))), data.get("element", "wall"),
+            data.get("tolerance_mm", 2.0), data.get("text_height", 120.0), data.get("dimensions", True),
+        )
+    elif operation == "counters":
+        prims, report = tk.counter_modules(
+            data["modules"], data.get("elevation_offset_mm", 4000.0), data.get("text_height", 100.0),
+            data.get("top_thickness_mm", 40.0), data.get("dimensions", True),
+        )
+    else:
+        return _json({"error": f"Unknown trien_khai operation: {operation}"})
+
+    await tk.setup(backend)
+    result = await tk.draw(backend, prims, data.get("output_dxf"))
+    result.payload["report"] = report
+    return await add_screenshot_if_available(result, include_screenshot)
+
+
+# ==========================================================================
+# 6d. ho_so — Prepare a construction document set (Chuan bi ho so trien khai)
+# ==========================================================================
+
+
+class _ComConv:
+    def __init__(self, backend):
+        self.pt = backend._pt
+        self.doubles = backend._doubles
+
+
+async def _com_doc():
+    backend = await get_backend()
+    if backend.name != "com":
+        raise RuntimeError("Buoc nay can AutoCAD ban day du (COM). / This step needs full AutoCAD (COM backend).")
+    return backend, backend._doc, _ComConv(backend)
+
+
+@mcp.tool(annotations={"title": "Prepare Construction Document Set (Chuan bi ho so trien khai)",
+                       "readOnlyHint": False}, structured_output=False)
+@_safe("ho_so")
+async def ho_so(operation: str, data: dict | None = None) -> ToolResult:
+    """Prepare a construction document (CD) set before drawing, in the order a CAD admin works.
+    Units: mm. Run ``workflow`` for the steps. Steps marked [COM] need full AutoCAD.
+
+    Planning (no AutoCAD needed):
+      workflow       - The 10 steps in order.
+      brief          - Missing information + questions + inferences. data: {brief: {...}, features?: [..]}
+                       features: stair, counter, toilet, pendant, logo, artwork, furniture, planter, new_walls
+      stair          - data: {total_rise_mm}
+      layer_map      - data: {layers: [names]} -> mapping to NCS standard + layers to review
+      sheet_plan     - Sheet register numbered per discipline (HT, KT, TR, VS, QB, KT1, NT, QC, CX...).
+                       data: {scope: {...} | sheets: [...], save?: path.json}
+      arrange        - Viewport layout + scale. data: {views: [{name, kind, extents}], sheet?: A3}
+      spec_read      - data: {path, sheet?} -> rows + spec-style notes (no color, no model)
+      light_dims     - Dims light to light (rows/columns). data: {points: [[x,y],..], draw?: false}
+      pendants       - H= tags. data: {lights: [{x, y, over?, surface_mm?, H_mm?}], ceiling_mm?, draw?: false}
+      item_codes     - Furniture codes by identical definition. data: {items?: [...], prefixes?, from_blocks?:
+                       layer, draw?: false}
+      detail_types   - Required views / notes / proposals per detail type (counter, toilet, furniture,
+                       logo, artwork, planter).
+    AutoCAD [COM]:
+      survey         - Layouts, layers, xrefs, bound-xref layers, blocks, features found.
+      cleanup        - data: {apply?: false, mapping?: {...}, purge?: true}. apply=false only reports.
+      setup          - Standard layers + annotative text/dim styles + scale list.
+      export_xref    - data: {path} WBLOCK model space to the base xref.
+      layouts        - data: {register: path.json, extents: {sheet_key: {view_name: [x0,y0,x1,y1]}},
+                       titleblock?: path, info?: {...}, only?: [keys]}
+      sheet_set      - data: {register, dst, dwg}
+      sheet_list     - data: {register, x?, y?} drawing index table in the current layout
+      callout        - data: {register, rect: [x0,y0,x1,y1], label, key}
+      refresh_refs   - data: {register}
+      spec_table     - data: {path, sheet?, x?, y?, register?} spec table in model space (handle saved)
+      spec_sync      - data: {register} re-read Excel and update the table
+    """
+    from autocad_mcp import ho_so_trien_khai as hs
+
+    data = data or {}
+
+    def ok(payload):
+        return _json({"ok": True, "payload": payload})
+
+    if operation == "workflow":
+        return ok({"steps": hs.WORKFLOW})
+    if operation == "brief":
+        return ok(hs.check_brief(data.get("brief", {}), data.get("features")))
+    if operation == "stair":
+        return ok(hs.infer_stair(float(data["total_rise_mm"])))
+    if operation == "layer_map":
+        return ok(hs.classify_layers(data["layers"]))
+    if operation == "sheet_plan":
+        sheets = data.get("sheets") or hs.default_sheet_plan(data.get("scope", {}))
+        reg = hs.build_register(sheets, covers=data.get("covers", True))
+        if data.get("save"):
+            hs.save_register(reg, data["save"])
+        return ok(reg)
+    if operation == "arrange":
+        return ok(hs.arrange_views(data["views"], data.get("sheet", "A3"), data.get("allowed")))
+    if operation == "spec_read":
+        spec = hs.read_spec(data["path"], data.get("sheet"))
+        spec["notes"] = {r.get("code") or str(i): hs.spec_note(r, data.get("template", hs.NOTE_TEMPLATE))
+                         for i, r in enumerate(spec["rows"])}
+        return ok(spec)
+    if operation == "detail_types":
+        return ok(hs.DETAIL_TYPES)
+    if operation == "pendants":
+        prims, report = hs.pendant_tags(data["lights"], data.get("ceiling_mm"), data.get("rules"),
+                                        data.get("text_height", 100.0))
+        out = {"tags": prims, "report": report}
+        if data.get("draw"):
+            from autocad_mcp import ho_so_com as hc
+            _, doc, conv = await _com_doc()
+            out["handles"] = hc.draw_texts(doc, prims, conv)
+        return ok(out)
+    if operation == "light_dims":
+        prims = hs.light_dims(data["points"], data.get("tolerance_mm", 50.0), data.get("offset_mm", 400.0))
+        if not data.get("draw"):
+            return ok({"dims": prims, "count": len(prims)})
+        from autocad_mcp import tu_ve_cad_trien_khai as tk
+        backend = await get_backend()
+        result = await tk.draw(backend, prims)
+        return _json({"ok": result.ok, "payload": {**result.payload, "count": len(prims)}})
+    if operation == "item_codes":
+        items = data.get("items")
+        doc = conv = None
+        if items is None:
+            from autocad_mcp import ho_so_com as hc
+            _, doc, conv = await _com_doc()
+            items = hc.block_instances(doc, data.get("from_blocks") or None)
+        codes = hs.assign_item_codes(items, data.get("prefixes"))
+        if data.get("draw"):
+            from autocad_mcp import ho_so_com as hc
+            if doc is None:
+                _, doc, conv = await _com_doc()
+            codes["handles"] = hc.draw_texts(doc, hs.item_tag_prims(codes, data.get("text_height", 120.0)), conv)
+        return ok(codes)
+
+    from autocad_mcp import ho_so_com as hc
+
+    backend, doc, conv = await _com_doc()
+    reg_path = data.get("register")
+    reg = hs.load_register(reg_path) if reg_path else None
+
+    if operation == "survey":
+        return ok(hc.survey(doc, data.get("max_entities", 50000)))
+    if operation == "cleanup":
+        info = hc.survey(doc)
+        plan = hs.classify_layers([lay["name"] for lay in info["layers"]])
+        mapping = data.get("mapping") or plan["mapping"]
+        if not data.get("apply"):
+            return ok({"dry_run": True, "mapping": mapping, "review": plan["review"],
+                       "note": "Goi lai voi apply=true sau khi nguoi dung duyet bang gop layer."})
+        out = {"merge": hc.merge_layers(doc, mapping)}
+        if data.get("purge", True):
+            out["purge"] = hc.purge_audit(doc)
+        return ok(out)
+    if operation == "setup":
+        return ok({"layers": hc.ensure_layers(doc), "styles": hc.setup_styles(doc)})
+    if operation == "export_xref":
+        return ok(hc.export_base_xref(doc, data["path"]))
+    if operation == "layouts":
+        results = []
+        only = set(data.get("only") or [])
+        for sh in reg["sheets"]:
+            if only and sh["key"] not in only:
+                continue
+            ext = (data.get("extents") or {}).get(sh["key"], {})
+            views = [{**v, "extents": ext[v["name"]]} for v in sh.get("views", []) if v["name"] in ext]
+            arr = hs.arrange_views(views, data.get("sheet", "A3")) if views else {"viewports": [], "sheet": data.get("sheet", "A3")}
+            r = hc.create_layout(doc, sh, arr, data.get("titleblock"), conv, info=data.get("info"))
+            r["missing_extents"] = [v["name"] for v in sh.get("views", []) if v["name"] not in ext]
+            if arr.get("error"):
+                r["errors"].append({"arrange": arr["error"]})
+            results.append(r)
+        return ok({"layouts": results})
+    if operation == "sheet_set":
+        return ok(hc.create_sheet_set(data["dst"], reg, data["dwg"], data.get("name", "HSKT")))
+    if operation == "sheet_list":
+        space = doc.ActiveLayout.Block
+        return ok(hc.sheet_list_table(space, reg, conv, data.get("x", 30.0), data.get("y", 280.0)))
+    if operation == "callout":
+        r = hc.callout(doc, data["rect"], data["label"], data["key"], reg, conv, data.get("text_height", 250.0))
+        hs.save_register(reg, reg_path)
+        return ok(r)
+    if operation == "refresh_refs":
+        return ok(hc.refresh_references(doc, reg))
+    if operation == "spec_table":
+        spec = hs.read_spec(data["path"], data.get("sheet"))
+        rows = hs.spec_table_rows(spec["rows"])
+        r = hc.table_from_rows(doc.ModelSpace, rows, conv, data.get("x", 0.0), data.get("y", 0.0),
+                               title=data.get("title", "BANG VAT LIEU HOAN THIEN"))
+        if reg is not None:
+            reg["spec_link"] = {"path": data["path"], "sheet": data.get("sheet"), "table": r["handle"]}
+            hs.save_register(reg, reg_path)
+        return ok({**r, "warnings": spec.get("warnings", [])})
+    if operation == "spec_sync":
+        link = reg["spec_link"]
+        spec = hs.read_spec(link["path"], link.get("sheet"))
+        return ok(hc.update_table(doc, link["table"], hs.spec_table_rows(spec["rows"])))
+    return _json({"error": f"Unknown ho_so operation: {operation}"})
+
+
+# ==========================================================================
 # 7. view — Viewport and screenshot
 # ==========================================================================
 

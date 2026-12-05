@@ -429,6 +429,16 @@ class EzdxfBackend(AutoCADBackend):
                 pass
         return CommandResult(ok=True, payload={"name": name})
 
+    async def layer_set_extras(self, name, plottable=None, description=None) -> CommandResult:
+        if name not in self._doc.layers:
+            return CommandResult(ok=False, error=f"Layer '{name}' does not exist")
+        layer = self._doc.layers.get(name)
+        if plottable is not None:
+            layer.dxf.plot = 1 if plottable else 0
+        if description is not None:
+            layer.description = description
+        return CommandResult(ok=True, payload={"name": name})
+
     async def layer_freeze(self, name) -> CommandResult:
         if name not in self._doc.layers:
             return CommandResult(ok=False, error=f"Layer '{name}' does not exist")
