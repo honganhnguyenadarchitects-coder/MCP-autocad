@@ -429,6 +429,14 @@ class EzdxfBackend(AutoCADBackend):
                 pass
         return CommandResult(ok=True, payload={"name": name})
 
+    async def insert_raster(self, path, x, y, width, pixels, layer=None) -> CommandResult:
+        self._ensure_layer(layer)
+        w_px, h_px = int(pixels[0]), int(pixels[1])
+        image_def = self._doc.add_image_def(filename=str(path), size_in_pixel=(w_px, h_px))
+        e = self._msp.add_image(image_def, insert=(x, y), size_in_units=(width, width * h_px / w_px),
+                                dxfattribs={"layer": layer or "0"})
+        return CommandResult(ok=True, payload={"entity_type": "IMAGE", "handle": e.dxf.handle})
+
     async def layer_set_extras(self, name, plottable=None, description=None) -> CommandResult:
         if name not in self._doc.layers:
             return CommandResult(ok=False, error=f"Layer '{name}' does not exist")

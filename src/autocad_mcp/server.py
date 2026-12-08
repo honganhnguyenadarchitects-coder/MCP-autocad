@@ -787,6 +787,65 @@ async def ho_so(operation: str, data: dict | None = None) -> ToolResult:
 
 
 # ==========================================================================
+# 6e. anh_sang_cad — Image (photo, scan, PDF) of a plan to CAD
+# ==========================================================================
+
+
+@mcp.tool(annotations={"title": "Image to CAD (Anh ban ve sang CAD)", "readOnlyHint": False},
+          structured_output=False)
+@_safe("anh_sang_cad")
+async def anh_sang_cad(operation: str, data: dict | None = None) -> ToolResult:
+    """Photo, scan or PDF of a plan -> CAD. Units mm. Built to use few tokens:
+
+    1. view   — data: {path, page?: 1, crop?: [x0,y0,x1,y1] px, max_side?: 1024, grid?: true}
+                Small JPEG with a grid labelled in ORIGINAL image px. Read rough points from it.
+                Zoom with crop only where text/dimensions are too small; never re-send full res.
+                If the user attached the image in chat, skip view: use its px directly (give
+                image_px in trace so the underlay can still be placed when path is known).
+    2. trace  — data: {path?, page?, calibration: {p1_px, p2_px, distance_mm} | {mm_per_px} |
+                {corners_px: [BL,BR,TR,TL], width_mm, height_mm} (photo at an angle), origin_px?,
+                walls: [{points_px, closed?, thickness_mm?, justify?, openings?: [{segment, at_px,
+                width_mm, type: door|window|opening, swing?, hinge?, double?, label?}]}],
+                lines?: [{points_px, closed?, kind: casework|equipment|grid|note|wall}],
+                texts?: [{at_px, text, height_mm?}],
+                dims: [{axis: x|y, start_px, values_mm: [...], overall_mm?, direction?: up|down}],
+                unreadable?: ["..."], snap_tolerance_mm?: 250, preview?: false}
+                WRITTEN dimensions win: points snap to them, near-orthogonal lines are
+                straightened, gaps closed. Rough points are enough. Returns a short report +
+                trace_id; preview: true adds a small overlay image to check (costs ~1k tokens).
+                Ask the user the returned questions BEFORE drawing.
+    3. draw   — data: {trace_id, output_dxf?, underlay?: true}. Nothing is re-sent. Draws on
+                NCS layers (A-WALL, A-DOOR, A-GLAZ, A-ANNO-DIMS, ...) and inserts the image,
+                rectified and to scale, on non-plotting A-ANNO-NPLT for checking.
+    """
+    from mcp.types import ImageContent, TextContent
+
+    from autocad_mcp import anh_sang_cad as asc
+
+    data = data or {}
+    if operation == "view":
+        img = asc.open_image(data["path"], int(data.get("page", 1)))
+        jpg, meta = asc.render_view(img, data.get("crop"), int(data.get("max_side", asc.DEFAULT_MAX_SIDE)),
+                                    bool(data.get("grid", True)))
+        return [TextContent(type="text", text=_json(meta)),
+                ImageContent(type="image", data=asc.b64(jpg), mimeType="image/jpeg")]
+    if operation == "trace":
+        result = asc.trace(data)
+        trace_id = asc.store(result, data.get("path"), int(data.get("page", 1)))
+        report = _json(asc.summary(result, trace_id))
+        if data.get("preview") and data.get("path"):
+            img = asc.open_image(data["path"], int(data.get("page", 1)))
+            return [TextContent(type="text", text=report),
+                    ImageContent(type="image", data=asc.b64(asc.preview(result, img)), mimeType="image/jpeg")]
+        return report
+    if operation == "draw":
+        backend = await get_backend()
+        return _json(await asc.draw(backend, data["trace_id"], data.get("output_dxf"),
+                                    bool(data.get("underlay", True)), data.get("underlay_dir")))
+    return _json({"error": f"Unknown anh_sang_cad operation: {operation}"})
+
+
+# ==========================================================================
 # 7. view — Viewport and screenshot
 # ==========================================================================
 
