@@ -195,6 +195,11 @@ class AutoCADBackend(ABC):
         flag = "_P" if plottable else "_N"
         return await self.execute_lisp(f'(command "_.-LAYER" "_P" "{flag}" "{name}" "")')
 
+    async def insert_raster(self, path: str, x: float, y: float, width: float, pixels: list[int],
+                            layer: str | None = None) -> CommandResult:
+        """Insert an image with its lower-left corner at (x, y), `width` drawing units wide."""
+        return CommandResult(ok=False, error="Raster images not supported on this backend")
+
     async def layer_freeze(self, name: str) -> CommandResult:
         return CommandResult(ok=False, error="Not supported on this backend")
 

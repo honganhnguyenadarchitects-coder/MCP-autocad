@@ -524,6 +524,14 @@ class ComBackend(AutoCADBackend):
             return CommandResult(ok=True, payload={"name": name})
         return self._wrap(run)
 
+    async def insert_raster(self, path, x, y, width, pixels, layer=None) -> CommandResult:
+        def run():
+            ent = self._call(lambda: self._ms.AddRaster(str(path), self._pt(x, y), 1.0, 0.0))
+            self._call(lambda: setattr(ent, "ImageWidth", float(width)))
+            self._call(lambda: setattr(ent, "ImageHeight", float(width) * pixels[1] / pixels[0]))
+            return self._finish(ent, "IMAGE", layer)
+        return self._wrap(run)
+
     async def layer_set_extras(self, name, plottable=None, description=None) -> CommandResult:
         def run():
             lay = self._doc.Layers.Item(name)
