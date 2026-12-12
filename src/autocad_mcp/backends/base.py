@@ -144,6 +144,10 @@ class AutoCADBackend(ABC):
     async def entity_get(self, entity_id: str) -> CommandResult:
         return CommandResult(ok=False, error="Not supported on this backend")
 
+    async def entity_extents(self, layer: str | None = None) -> CommandResult:
+        """Read drawn geometry back (bbox, block, rotation) for doi_chieu.verify."""
+        return CommandResult(ok=False, error="Not supported on this backend: save_as_dxf, then pass dxf_path")
+
     async def entity_erase(self, entity_id: str) -> CommandResult:
         return CommandResult(ok=False, error="Not supported on this backend")
 
