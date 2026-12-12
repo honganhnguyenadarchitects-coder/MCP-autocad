@@ -1,6 +1,6 @@
 """AutoCAD MCP Server — consolidated tools with operation dispatch.
 
-Tools: drawing, entity, layer, block, annotation, pid, architecture, view, system, ke_hoach
+Tools: drawing, entity, layer, block, annotation, pid, architecture, view, system
 """
 
 from __future__ import annotations
