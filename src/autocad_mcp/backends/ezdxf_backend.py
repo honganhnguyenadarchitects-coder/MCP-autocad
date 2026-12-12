@@ -241,6 +241,12 @@ class EzdxfBackend(AutoCADBackend):
         except Exception as ex:
             return CommandResult(ok=False, error=str(ex))
 
+    async def entity_extents(self, layer=None) -> CommandResult:
+        from autocad_mcp.doi_chieu import extents_from_doc
+
+        entities = extents_from_doc(self._doc, layer)
+        return CommandResult(ok=True, payload={"entities": entities, "count": len(entities)})
+
     async def entity_erase(self, entity_id) -> CommandResult:
         try:
             e = self._doc.entitydb.get(entity_id)

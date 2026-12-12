@@ -1,6 +1,7 @@
 """AutoCAD MCP Server — consolidated tools with operation dispatch.
 
-Tools: drawing, entity, layer, block, annotation, pid, architecture, view, system
+Tools: drawing, entity, layer, block, annotation, pid, architecture, trien_khai, ho_so,
+doi_chieu, view, system
 """
 
 from __future__ import annotations
@@ -784,6 +785,66 @@ async def ho_so(operation: str, data: dict | None = None) -> ToolResult:
         spec = hs.read_spec(link["path"], link.get("sheet"))
         return ok(hc.update_table(doc, link["table"], hs.spec_table_rows(spec["rows"])))
     return _json({"error": f"Unknown ho_so operation: {operation}"})
+
+
+# ==========================================================================
+# 6e. doi_chieu — Check the drawing against the reference table (Doi chieu hinh mau)
+# ==========================================================================
+
+
+@mcp.tool(annotations={"title": "Verify Drawing Against Reference (Doi chieu hinh mau)",
+                       "readOnlyHint": True}, structured_output=False)
+@_safe("doi_chieu")
+async def doi_chieu(
+    operation: str,
+    data: dict | None = None,
+    include_screenshot: bool = False,
+) -> ToolResult:
+    """Read the drawing back and compare it with the reference table. Run `verify` after
+    every drawn part and before reporting done (see CLAUDE.md). Units: mm. Read-only.
+
+    Operations:
+      template — Example reference table (spec) to fill in from the picture/PDF/notes.
+      extents  — Read drawn geometry back. data: {layer?, dxf_path?} → per entity: handle,
+                 type, layer, bbox [x0,y0,x1,y1], block/insert/rotation/scale, start/end/length,
+                 points/closed, center/radius, text.
+      verify   — data: {spec | spec_path, layer?, dxf_path?}. spec: {tolerance_mm?: 1,
+                 layers?: [...], allow_extra?: false, ignore_types?: ["DIMENSION"],
+                 items: [{name, type?, layer?, block?, handle?, bbox: [x0,y0,x1,y1] |
+                 x,y,w,h, rotation?, length?, closed?}], gaps?: [{name, a, b, axis: x|y,
+                 expected_mm? | min_mm?}]}. Returns ok, summary_vi and per item
+                 khop (match) / lech (differs) / thieu (missing), plus extras (thua: drawn
+                 but not in the table). ok=false means fix the drawing, then verify again.
+    dxf_path reads a saved DXF instead of the live drawing (use it on AutoCAD LT / File IPC:
+    drawing save_as_dxf first).
+    """
+    from autocad_mcp import doi_chieu as dc
+    from autocad_mcp.backends.base import CommandResult
+
+    data = data or {}
+    if operation == "template":
+        return _json({"ok": True, "payload": {"spec": dc.TEMPLATE}})
+    if operation not in ("extents", "verify"):
+        return _json({"error": f"Unknown doi_chieu operation: {operation}"})
+
+    if data.get("dxf_path"):
+        entities = dc.extents_from_dxf(data["dxf_path"], data.get("layer"))
+    else:
+        backend = await get_backend()
+        read = await backend.entity_extents(data.get("layer"))
+        if not read.ok:
+            return _json(read.to_dict())
+        entities = read.payload["entities"]
+
+    if operation == "extents":
+        result = CommandResult(ok=True, payload={"entities": entities, "count": len(entities)})
+    else:
+        report = dc.verify(dc.load_spec(data), entities)
+        result = CommandResult(ok=report["ok"], payload=report,
+                               error=None if report["ok"] else report["summary_vi"])
+    if data.get("dxf_path"):
+        return _json(result.to_dict())
+    return await add_screenshot_if_available(result, include_screenshot)
 
 
 # ==========================================================================

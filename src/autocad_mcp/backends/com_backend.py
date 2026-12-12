@@ -400,6 +400,14 @@ class ComBackend(AutoCADBackend):
             return CommandResult(ok=True, payload=info)
         return self._wrap(run)
 
+    async def entity_extents(self, layer=None) -> CommandResult:
+        def run():
+            from autocad_mcp.doi_chieu import extents_from_com
+
+            entities = extents_from_com(self._ms, layer)
+            return CommandResult(ok=True, payload={"entities": entities, "count": len(entities)})
+        return self._wrap(run)
+
     async def entity_erase(self, entity_id) -> CommandResult:
         def run():
             self._call(lambda: self._obj(entity_id).Delete())

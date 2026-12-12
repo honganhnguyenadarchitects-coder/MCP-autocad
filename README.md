@@ -324,6 +324,14 @@ engineering role, crossing priority, plot-style overrides or approved house weig
 
 > P&ID symbol insertion requires the [CAD Tools Online](https://www.cadtoolsonline.com/) (CTO) P&ID Symbol Library installed at `C:\PIDv4-CTO\`. The ezdxf backend has built-in CTO library support. For the File IPC backend, some P&ID operations require additional LISP helpers — see the P&ID section in the wiki for setup details.
 
+### `doi_chieu` — Verify the drawing against the reference table
+
+Reads the drawn geometry back (bounding box, block, rotation, length) and compares it with a
+reference table written from the picture/PDF before drawing. Operations: `template`,
+`extents`, `verify` (reports each item as khop/lech/thieu plus extra entities). Works on the
+live drawing (COM, ezdxf) or a saved DXF (`dxf_path`, for AutoCAD LT). See `CLAUDE.md` for the
+drawing workflow Claude Code must follow.
+
 ### `view` — Viewport and screenshot
 
 | Operation | Description |
