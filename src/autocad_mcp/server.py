@@ -962,6 +962,47 @@ async def system(
 
 
 # ==========================================================================
+# ke_hoach — check a whole drawing plan before drawing, then draw it in one go
+# ==========================================================================
+
+
+@mcp.tool(annotations={"title": "Drawing Plan: check, then draw (Ke hoach ve)", "readOnlyHint": False},
+          structured_output=False)
+@_safe("ke_hoach")
+async def ke_hoach(operation: str, data: dict | None = None, include_screenshot: bool = False) -> ToolResult:
+    """Kiem tra ca ke hoach ve TRUOC khi ve, roi ve mot lan dung thu tu; loi giua chung thi xoa lai.
+
+    Operations:
+      mau       — Plan template + field help. Read-only.
+      kiem_tra  — data: {plan}. Read-only: checks units (mm), numbers, block names exist in the
+                  drawing (suggests close names), scale 1, no labels, layer not 0, clashes
+                  between modules and required gaps (e.g. aisle >= 900). Draws nothing.
+      chay      — data: {plan, rollback?: true}. Runs kiem_tra; draws only if it has no error,
+                  steps in the given order. If a step fails, erases what this run drew.
+                  Returns handles + doi_chieu_spec: verify the result with it before saying done.
+    """
+    from autocad_mcp import ke_hoach as kh
+
+    data = data or {}
+    if operation == "mau":
+        return _json({"plan": kh.TEMPLATE, "help": kh.help_text()})
+    if operation not in ("kiem_tra", "chay"):
+        return _json({"error": f"Unknown ke_hoach operation: {operation}"})
+    plan = data.get("plan", data if "steps" in data else None)
+    if plan is None:
+        return _json({"error": "data.plan is required (see operation=mau)"})
+    backend = await get_backend()
+    if operation == "kiem_tra":
+        return _json(await kh.check_with_backend(backend, plan))
+    out = await kh.run_plan(backend, plan, rollback=bool(data.get("rollback", True)))
+    if include_screenshot and out.get("da_ve"):
+        from autocad_mcp.backends.base import CommandResult
+
+        return await add_screenshot_if_available(CommandResult(ok=True, payload=out), True)
+    return _json(out)
+
+
+# ==========================================================================
 # Main entry point
 # ==========================================================================
 

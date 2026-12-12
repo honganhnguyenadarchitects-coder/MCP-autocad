@@ -475,6 +475,8 @@ class EzdxfBackend(AutoCADBackend):
         e = self._msp.add_blockref(name, (x, y), dxfattribs={
             "xscale": scale, "yscale": scale, "zscale": scale,
             "rotation": rotation,
+            # like AutoCAD: a new block reference goes on the current layer
+            "layer": self._doc.header.get("$CLAYER", "0"),
         })
         if block_id:
             try:
@@ -489,6 +491,8 @@ class EzdxfBackend(AutoCADBackend):
         e = self._msp.add_blockref(name, (x, y), dxfattribs={
             "xscale": scale, "yscale": scale, "zscale": scale,
             "rotation": rotation,
+            # like AutoCAD: a new block reference goes on the current layer
+            "layer": self._doc.header.get("$CLAYER", "0"),
         })
         if attributes:
             # Try add_auto_attribs first (uses ATTDEF templates)
