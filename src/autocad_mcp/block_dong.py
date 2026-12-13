@@ -163,3 +163,37 @@ def kiem_com(backend, ten_list: list[str]) -> list[dict]:
 def kiem_ezdxf(doc, ten_list: list[str]) -> list[dict]:
     """Ban ve mo bang ezdxf: chi biet block co hay chua (ezdxf khong doc duoc thong so dong)."""
     return [{"block": t, "co": t in doc.blocks, "dong": None} for t in ten_list]
+
+
+def _so(v: float) -> str:
+    return f"{float(v):.3f}"
+
+
+def lisp_du_lieu_tv(ds: list[dict]) -> str:
+    """Du lieu thu vien cho lenh BDONTV / BDONKT (lisp-code/bdon.lsp): (setq *EHB-TV-DS* '(...)).
+
+    Moi phan tu ds: {"key", "ten", "goc_mb": (x, y), "goc_md": (x, y),
+    "mb": [doi_tuong], "md": [doi_tuong]}, doi_tuong = {"handle", "loai", "x", "y", "block"}.
+    "block": ten block can khop (chi chu ASCII), "*U" cho block dong (ten an danh), None = khong kiem.
+    Giu nguyen thu tu ds va thu tu doi tuong; khong tu sap xep.
+    """
+    def dt(o: dict) -> str:
+        ten = o.get("block")
+        if ten is not None and not (ten == "*U" or str(ten).isascii()):
+            raise ValueError(f"ten block khong phai ASCII: {ten!r}")
+        return (f"({_chuoi(o['handle'])} {_chuoi(o['loai'])} {_so(o['x'])} {_so(o['y'])} "
+                f"{_chuoi(ten) if ten is not None else 'nil'})")
+
+    hang = []
+    for d in ds:
+        if not d.get("mb") or not d.get("md"):
+            raise ValueError(f"module {d.get('key')!r} thieu doi tuong mat bang hoac mat dung")
+        if not str(d["key"]).isascii() or not str(d.get("ten", "")).isascii():
+            raise ValueError(f"key/ten module phai la chu ASCII: {d.get('key')!r}")
+        hang.append(
+            f"  ({_chuoi(d['key'])} {_chuoi(d.get('ten', d['key']))}"
+            f" ({_so(d['goc_mb'][0])} {_so(d['goc_mb'][1])}) ({_so(d['goc_md'][0])} {_so(d['goc_md'][1])})\n"
+            f"   ({' '.join(dt(o) for o in d['mb'])})\n"
+            f"   ({' '.join(dt(o) for o in d['md'])}))"
+        )
+    return "(setq *EHB-TV-DS* '(\n" + "\n".join(hang) + "\n))\n"

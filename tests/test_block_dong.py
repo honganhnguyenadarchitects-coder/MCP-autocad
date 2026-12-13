@@ -1,5 +1,6 @@
 """Block dong doi mat bang / mat dung: danh sach, ten block, ma LISP."""
 
+from pathlib import Path
 import json
 
 import pytest
@@ -106,3 +107,60 @@ def test_kiem_ezdxf():
     doc.blocks.new("EHB_TU_DB")
     kq = bd.kiem_ezdxf(doc, ["EHB_TU_DB", "EHB_PU_1_DB"])
     assert [k["co"] for k in kq] == [True, False]
+
+
+# --- Thu vien block dong (lisp-code/bdon.lsp, lenh BDONTV / BDONKT) ---
+
+BDON_LSP = Path(__file__).resolve().parents[1] / "lisp-code" / "bdon.lsp"
+
+
+def test_bdon_lsp_hop_le_va_giu_nguyen_bdon():
+    code = BDON_LSP.read_text(encoding="utf-8")
+    assert _ngoac_can(code)
+    validate(code)
+    # phan BDON lay nguyen van tu LENH_LISP
+    assert bd.LENH_LISP.strip() in code
+    for lenh in ("(defun c:BDON ", "(defun c:BDONTV ", "(defun c:BDONKT "):
+        assert lenh in code
+    up = code.upper()
+    # khong pha, khong xoa, khong di chuyen doi tuong nguon; chi chep (CopyObjects)
+    for cam in ("EXPLODE", "PURGE", "ENTDEL", "ENTMOD", "_.MOVE", "_.ERASE", "VLA-MOVE"):
+        assert cam not in up
+    assert "VLA-COPYOBJECTS" in up
+    assert code.isascii()
+
+
+def _ds_mau():
+    return [
+        {"key": "A1", "ten": "Module A", "goc_mb": (0, 0), "goc_md": (0, -3000),
+         "mb": [{"handle": "1F2", "loai": "INSERT", "x": 0, "y": 0, "block": "*U"}],
+         "md": [{"handle": "1F3", "loai": "LWPOLYLINE", "x": 1.5, "y": -3000.25, "block": None},
+                {"handle": "1F4", "loai": "INSERT", "x": 10, "y": -2990, "block": "khung sup"}]},
+        {"key": "B2", "ten": "Module B", "goc_mb": (1000, 0), "goc_md": (1000, -3000),
+         "mb": [{"handle": "2A0", "loai": "TEXT", "x": 1000, "y": -10, "block": None}],
+         "md": [{"handle": "2A1", "loai": "LINE", "x": 1000, "y": -3000, "block": None}]},
+    ]
+
+
+def test_lisp_du_lieu_tv_giu_thu_tu():
+    code = bd.lisp_du_lieu_tv(_ds_mau())
+    assert _ngoac_can(code)
+    validate(code)
+    assert code.startswith("(setq *EHB-TV-DS* '(")
+    assert code.index('"A1"') < code.index('"B2"')
+    assert code.index('"1F3"') < code.index('"1F4"')
+    assert '("1F2" "INSERT" 0.000 0.000 "*U")' in code
+    assert '("1F3" "LWPOLYLINE" 1.500 -3000.250 nil)' in code
+    assert '"khung sup"' in code
+
+
+@pytest.mark.parametrize("sua", [
+    lambda d: d[0].update(mb=[]),
+    lambda d: d[0]["md"][1].update(block="BÀN"),
+    lambda d: d[1].update(key="KỆ"),
+])
+def test_lisp_du_lieu_tv_tu_choi(sua):
+    ds = _ds_mau()
+    sua(ds)
+    with pytest.raises(ValueError):
+        bd.lisp_du_lieu_tv(ds)
