@@ -1046,6 +1046,11 @@ async def quay(operation: str, data: dict | None = None, include_screenshot: boo
       doc_lien_ket      — data: {handle}. Doc lien ket cua 1 block (backend ezdxf).
       lenh_lisp         — data: {nap?: false}. Ma lenh EHBMD (chon block -> nhay sang ben kia);
                           nap=true thi nap vao AutoCAD qua execute_lisp.
+      block_dong        — data: {cau_hinh, keys?, chay?: false}. Tao block dong (vd EHB_<KEY>_DB)
+                          chua block mat bang + mat dung, doi bang Visibility "MAT BANG"/"MAT DUNG".
+                          Khong sua block goc, khong ghi de block dong da co. chay=true thi chay
+                          trong AutoCAD (file_ipc hoac com); ezdxf khong tao duoc block dong.
+      kiem_block_dong   — data: {cau_hinh, keys?}. Kiem block dong da tao chua (com: co + la block dong).
     """
     from autocad_mcp import ke_hoach as kh
     from autocad_mcp import lap_quay as lq
@@ -1081,6 +1086,45 @@ async def quay(operation: str, data: dict | None = None, include_screenshot: boo
             r = await backend.execute_lisp(lk.LENH_LISP)
             return _json({"ok": r.ok, "loi": r.error, "lenh": "EHBMD"})
         return _json({"lisp": lk.LENH_LISP, "lenh": "EHBMD"})
+    if operation in ("block_dong", "kiem_block_dong"):
+        from autocad_mcp import block_dong as bd
+
+        cfg = _quay_cau_hinh(data)
+        dsq = bd.danh_sach(cfg, data.get("keys"))
+        ten = [d["dong"] for d in dsq["ds"]]
+        out = {"ds": dsq["ds"], "bo_qua": dsq["bo_qua"], "trang_thai": list(bd.TRANG_THAI)}
+        if operation == "block_dong" and not data.get("chay"):
+            out["lisp"] = bd.LENH_LISP + "\n" + bd.lisp_chay(dsq["ds"])
+            out["ghi_chu"] = "Chua chay. Dat chay=true de tao trong AutoCAD, hoac dan lisp vao AutoCAD."
+            return _json(out)
+        backend = await get_backend()
+        if operation == "block_dong":
+            if backend.name == "ezdxf":
+                return _json({**out, "error": "Block dong chi tao duoc trong AutoCAD (backend file_ipc hoac com)."})
+            r1 = await backend.execute_lisp(bd.LENH_LISP)
+            if not r1.ok:
+                return _json({**out, "error": f"Khong nap duoc lenh: {r1.error}"})
+            r2 = await backend.execute_lisp(bd.lisp_chay(dsq["ds"]))
+            out["ok"] = r2.ok
+            out["loi"] = r2.error
+            out["ket_qua"] = bd.doc_ket_qua(r2.payload)
+            if backend.name == "com":
+                out["ghi_chu"] = "COM gui lenh khong cho ket qua: goi kiem_block_dong sau khi AutoCAD chay xong."
+            return _json(out)
+        if backend.name == "com":
+            out["kiem"] = bd.kiem_com(backend, ten)
+        elif backend.name == "ezdxf":
+            out["kiem"] = bd.kiem_ezdxf(backend._doc, ten)
+        else:
+            await backend.execute_lisp(bd.LENH_LISP)
+            r = await backend.execute_lisp(
+                "(mapcar '(lambda (n) (list n (if (tblsearch \"BLOCK\" n) \"co\" \"chua\") "
+                "(if (ehb:la-dong n) \"dong\" \"\"))) (list "
+                + " ".join(bd._chuoi(t) for t in ten) + "))")
+            out["kiem"] = [{"block": k["block"], "co": k["ket_qua"] == "co", "dong": k["chi_tiet"] == "dong"}
+                           for k in bd.doc_ket_qua(r.payload)] if r.ok else []
+            out["loi"] = r.error
+        return _json(out)
     if operation == "doc_lien_ket":
         backend = await get_backend()
         if backend.name != "ezdxf":
