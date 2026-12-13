@@ -40,3 +40,24 @@ Không sửa định nghĩa block thư viện. Mỗi block đã chèn được g
 - Lệnh `EHBMD` đọc XData, zoom sang block bên kia và chọn sẵn nó.
 
 Cách khác khi có bộ CAD: block động với Visibility State để đổi hình chiếu bằng / đứng trong cùng một block.
+
+## Block động: đổi mặt bằng / mặt đứng
+
+Operation `block_dong` tạo cho mỗi module một block động mới (mặc định `EHB_<KEY>_DB`), giống cách trong video hướng dẫn:
+
+- Bên trong là block mặt bằng (`EHB_<KEY>_MB`) và block mặt đứng (`EHB_<KEY>_MD`) của thư viện, chèn lồng vào, không sửa và không phá block gốc.
+- Có thông số Visibility với 2 trạng thái `MAT BANG` và `MAT DUNG`. Chọn block, bấm mũi tên Visibility để đổi hình chiếu. Mặc định là `MAT BANG`.
+- Block động đã có thì không ghi đè, chỉ báo lại.
+- Đoạn đệm, kệ góc, ghế, bàn pour và module co dãn chưa có block nên bỏ qua.
+
+ezdxf và COM không tạo được thông số động, nên block động được dựng bằng các lệnh của Block Editor (`-BEDIT`, `BPARAMETER`, `-BVSTATE`, `BVSHOW`, `BSAVE`, `BCLOSE`) qua AutoLISP. Cần AutoCAD bản đầy đủ hoặc LT 2024 trở lên.
+
+```
+quay("block_dong", {"cau_hinh_path": "...json"})                 # chỉ trả mã LISP, chưa chạy
+quay("block_dong", {"cau_hinh_path": "...json", "chay": true})   # chạy trong AutoCAD
+quay("kiem_block_dong", {"cau_hinh_path": "...json"})            # kiểm block đã thành block động chưa
+```
+
+Trong AutoCAD cũng có lệnh `BDON`: gõ tên block mặt bằng (vd `EHB_TD_MB`) để tạo block động cho một module.
+
+Lưu ý: hai hình chiếu dùng chung điểm chèn của block, nên khi đổi sang `MAT DUNG` trên mặt bằng đã xoay (tuyến C xoay 180°, tuyến B xoay 90°), hình mặt đứng xoay theo.
