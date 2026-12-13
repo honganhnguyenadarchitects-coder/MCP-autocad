@@ -1003,6 +1003,144 @@ async def ke_hoach(operation: str, data: dict | None = None, include_screenshot:
 
 
 # ==========================================================================
+# quay — thu vien module + lap quay tu dong + lien ket mat bang / mat dung
+# ==========================================================================
+
+
+def _quay_cau_hinh(data: dict) -> dict:
+    import os
+
+    from autocad_mcp import thu_vien_quay as tv
+
+    src = data.get("cau_hinh") or data.get("cau_hinh_path") or os.environ.get("AUTOCAD_MCP_QUAY_CAU_HINH")
+    if not src:
+        raise ValueError("can data.cau_hinh (object hoac duong dan .json) hoac bien moi truong "
+                         "AUTOCAD_MCP_QUAY_CAU_HINH; tao bang operation cau_hinh_tu_app2d")
+    return tv.doc_cau_hinh(src)
+
+
+@mcp.tool(annotations={"title": "Counter layout: module library, auto layout, plan-elevation link (Quay)",
+                       "readOnlyHint": False},
+          structured_output=False)
+@_safe("quay")
+async def quay(operation: str, data: dict | None = None, include_screenshot: bool = False) -> ToolResult:
+    """Thu vien module quay, lap quay tu dong va lien ket block mat bang <-> mat dung.
+
+    So lieu (kich thuoc, luong, thu tu xep) nam trong file cau hinh JSON cua nguoi dung,
+    khong nam trong code. Truyen data.cau_hinh (object hoac duong dan) cho moi operation.
+
+    Operations:
+      mau               — Cau hinh mau (so gia) + giai thich truong. Read-only.
+      cau_hinh_tu_app2d — data: {html_path, luu?}. Chep bang module/luong/mac dinh tu file HTML
+                          app 2D bo tri quay thanh cau hinh (luu ra file neu co 'luu'). Read-only voi ban ve.
+      thu_vien          — data: {path, cau_hinh?}. Doc file JSON thu vien module, giu nguyen thu tu,
+                          bao cho lech voi cau hinh (chi bao, khong sua).
+      bo_tri            — data: {cau_hinh, thong_so: {L, W, luong, bo_tri: auto|thang|goc, chon,
+                          tuyen?, kich_thuoc?}}. Tinh vi tri tung module va cac kiem tra. Khong ve.
+      ke_hoach          — nhu bo_tri, them ke hoach ve (mat bang + mat dung) va ket qua ke_hoach
+                          kiem_tra tren ban ve hien tai. Khong ve.
+      ve                — nhu ke_hoach roi ve (ke_hoach chay, xoa lai neu loi); lien_ket (mac dinh
+                          true) ghi lien ket mat bang <-> mat dung cho moi module da ve.
+      lien_ket          — data: {cap: [{mat_bang: handle, mat_dung: handle, key?, tuyen?}]}.
+                          Lien ket cac block co san.
+      doc_lien_ket      — data: {handle}. Doc lien ket cua 1 block (backend ezdxf).
+      lenh_lisp         — data: {nap?: false}. Ma lenh EHBMD (chon block -> nhay sang ben kia);
+                          nap=true thi nap vao AutoCAD qua execute_lisp.
+    """
+    from autocad_mcp import ke_hoach as kh
+    from autocad_mcp import lap_quay as lq
+    from autocad_mcp import lien_ket as lk
+    from autocad_mcp import thu_vien_quay as tv
+
+    data = data or {}
+    if operation == "mau":
+        return _json({"cau_hinh": tv.CAU_HINH_MAU, "help": tv.help_text()})
+    if operation == "cau_hinh_tu_app2d":
+        from pathlib import Path
+
+        path = data.get("html_path")
+        if not path:
+            return _json({"error": "data.html_path is required"})
+        cfg = tv.tao_cau_hinh_tu_app2d(Path(path).read_text(encoding="utf-8"), nguon=str(path))
+        out = {"ok": True, "so_module": len(cfg["module"]), "luong": cfg["luong"],
+               "loi": tv.kiem_cau_hinh(cfg), "cau_hinh": cfg}
+        if data.get("luu"):
+            import json as _j
+
+            Path(data["luu"]).write_text(_j.dumps(cfg, ensure_ascii=False, indent=1), encoding="utf-8")
+            out["da_luu"] = str(data["luu"])
+        return _json(out)
+    if operation == "thu_vien":
+        if not data.get("path"):
+            return _json({"error": "data.path is required"})
+        cfg = _quay_cau_hinh(data) if (data.get("cau_hinh") or data.get("cau_hinh_path")) else None
+        return _json(tv.doc_thu_vien(data["path"], cfg))
+    if operation == "lenh_lisp":
+        if data.get("nap"):
+            backend = await get_backend()
+            r = await backend.execute_lisp(lk.LENH_LISP)
+            return _json({"ok": r.ok, "loi": r.error, "lenh": "EHBMD"})
+        return _json({"lisp": lk.LENH_LISP, "lenh": "EHBMD"})
+    if operation == "doc_lien_ket":
+        backend = await get_backend()
+        if backend.name != "ezdxf":
+            return _json({"error": "doc_lien_ket chi chay voi backend ezdxf; trong AutoCAD dung lenh EHBMD"})
+        return _json({"lien_ket": lk.doc_ezdxf(backend._doc, str(data.get("handle", "")))})
+    if operation == "lien_ket":
+        backend = await get_backend()
+        cap = []
+        handles = {}
+        for c in data.get("cap") or []:
+            cap.append({"mat_bang": c["mat_bang"], "mat_dung": c["mat_dung"],
+                        "key": c.get("key", ""), "tuyen": c.get("tuyen", "")})
+            handles[c["mat_bang"]] = c["mat_bang"]
+            handles[c["mat_dung"]] = c["mat_dung"]
+        out = await lk.ghi(backend, cap, handles)
+        out["summary_vi"] = lk.tom_tat(out)
+        return _json(out)
+    if operation not in ("bo_tri", "ke_hoach", "ve"):
+        return _json({"error": f"Unknown quay operation: {operation}"})
+
+    cfg = _quay_cau_hinh(data)
+    kq = lq.bo_tri(cfg, data.get("thong_so") or {})
+    if operation == "bo_tri":
+        return _json(kq)
+    kh_q = lq.ke_hoach_tu_bo_tri(cfg, kq)
+    plan = kh_q["plan"]
+    backend = await get_backend()
+    out: dict = {"bo_tri": {k: kq[k] for k in ("ok", "kiem_tra", "trinh_tu", "goc", "loi_di",
+                                               "khe_A", "min_L", "loi_di_mo_canh")},
+                 "chua_ve": kh_q["chua_ve"], "ghi_chu": kh_q["ghi_chu"]}
+    _, _, do_duoc = await kh._names(backend)
+    lech = tv.doi_chieu_block(cfg, do_duoc)
+    if lech:
+        out["lech_block"] = lech
+    if operation == "ke_hoach" or not kq["ok"]:
+        out["ke_hoach"] = await kh.check_with_backend(backend, plan)
+        out["plan"] = plan
+        if operation == "ve":
+            out["summary_vi"] = "Bo tri con loi, chua ve gi. Xem bo_tri.kiem_tra."
+        return _json(out)
+    r = await kh.run_plan(backend, plan, rollback=bool(data.get("rollback", True)))
+    if r.get("doi_chieu_spec"):
+        lq.sua_spec(r["doi_chieu_spec"], plan, do_duoc)
+    out["ke_hoach"] = r
+    if r.get("ok") and data.get("lien_ket", True):
+        handles = {d["name"]: d["handle"] for d in r.get("da_ve") or []}
+        du_kien = {b["name"]: b["bbox"] for b in r.get("buoc") or [] if b.get("bbox")}
+        lkq = await lk.ghi(backend, kh_q["lien_ket"], handles, du_kien)
+        lkq["summary_vi"] = lk.tom_tat(lkq)
+        out["lien_ket"] = lkq
+    out["summary_vi"] = r.get("summary_vi", "") + (
+        f" Chua ve {len(kh_q['chua_ve'])} muc (dot, goc, ghe, ban pour): xem chua_ve." if kh_q["chua_ve"] else "")
+    if include_screenshot and r.get("da_ve"):
+        from autocad_mcp.backends.base import CommandResult
+
+        return await add_screenshot_if_available(CommandResult(ok=True, payload=out), True)
+    return _json(out)
+
+
+# ==========================================================================
 # Main entry point
 # ==========================================================================
 
