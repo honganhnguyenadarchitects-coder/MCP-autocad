@@ -72,7 +72,7 @@ LENH_LISP = r"""(defun ehb:xong ()
 (defun ehb:tao-ds (ds ttb ttd)
   (mapcar '(lambda (x) (ehb:tao-db (car x) (cadr x) (caddr x) ttb ttd)) ds)
 )
-(defun c:EHBDB ( / ten)
+(defun c:BDON ( / ten)
   (setq ten (getstring "\nTen block mat bang (vd EHB_TD_MB): "))
   (if (and ten (wcmatch (strcase ten) "*_MB"))
     (princ (ehb:tao-db ten
@@ -83,7 +83,7 @@ LENH_LISP = r"""(defun ehb:xong ()
   )
   (princ)
 )
-(princ "\nLenh EHBDB: tao block dong doi mat bang / mat dung.")
+(princ "\nLenh BDON: tao block dong doi mat bang / mat dung.")
 (princ)
 """
 

@@ -58,6 +58,6 @@ quay("block_dong", {"cau_hinh_path": "...json", "chay": true})   # chạy trong 
 quay("kiem_block_dong", {"cau_hinh_path": "...json"})            # kiểm block đã thành block động chưa
 ```
 
-Trong AutoCAD cũng có lệnh `EHBDB`: gõ tên block mặt bằng (vd `EHB_TD_MB`) để tạo block động cho một module.
+Trong AutoCAD cũng có lệnh `BDON`: gõ tên block mặt bằng (vd `EHB_TD_MB`) để tạo block động cho một module.
 
 Lưu ý: hai hình chiếu dùng chung điểm chèn của block, nên khi đổi sang `MAT DUNG` trên mặt bằng đã xoay (tuyến C xoay 180°, tuyến B xoay 90°), hình mặt đứng xoay theo.

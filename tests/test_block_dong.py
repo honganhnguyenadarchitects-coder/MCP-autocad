@@ -70,6 +70,8 @@ def test_lisp_hop_le():
     validate(bd.LENH_LISP)
     for lenh in ("-BEDIT", "BPARAMETER", "-BVSTATE", "BVSHOW", "BSAVE", "BCLOSE"):
         assert lenh in bd.LENH_LISP
+    assert "(defun c:BDON " in bd.LENH_LISP
+    assert "EHBDB" not in bd.LENH_LISP
     # khong explode, khong xoa block goc
     assert "EXPLODE" not in bd.LENH_LISP.upper()
     assert "PURGE" not in bd.LENH_LISP.upper()
