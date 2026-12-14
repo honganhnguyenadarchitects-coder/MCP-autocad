@@ -41,7 +41,10 @@ async def drawing(
 
     Operations:
       create     — Create a new empty drawing. data: {name?}
-      open       — Open an existing drawing. data: {path}
+      open       — Open an existing drawing (or reuse it if already open) and make it the
+                   drawing MCP draws in. data: {path, activate?=true}. Full AutoCAD (COM):
+                   later calls keep drawing there even if the user switches tab or program.
+      target     — Full AutoCAD (COM): make the tab that is active right now the drawing MCP draws in.
       info       — Get drawing extents, entity count, layers, blocks.
       save       — Save current drawing. data: {path?} (saves to path if given, else QSAVE)
       save_as_dxf — Export as DXF. data: {path}
@@ -69,7 +72,14 @@ async def drawing(
     elif operation == "get_variables":
         result = await backend.drawing_get_variables(data.get("names"))
     elif operation == "open":
-        result = await backend.drawing_open(data["path"])
+        if backend.name == "com":
+            result = await backend.drawing_open(data["path"], activate=data.get("activate", True))
+        else:
+            result = await backend.drawing_open(data["path"])
+    elif operation == "target":
+        if backend.name != "com":
+            return _json({"error": "drawing target chi dung voi AutoCAD ban day du (COM) / COM backend only"})
+        result = await backend.drawing_target()
     elif operation == "undo":
         result = await backend.undo()
     elif operation == "redo":

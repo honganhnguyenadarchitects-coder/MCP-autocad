@@ -44,7 +44,11 @@ def _safe(fn, default=None):
 
 
 def _send(doc, command: str) -> None:
-    doc.SendCommand(command if command.endswith("\n") else command + "\n")
+    # Only into the target drawing when it is the active tab and AutoCAD is idle,
+    # so a typed command never lands in another drawing or inside the user's command.
+    from autocad_mcp.backends.com_backend import guarded_send
+
+    guarded_send(doc, command)
 
 
 # ---------------------------------------------------------------------------
