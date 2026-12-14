@@ -10,6 +10,7 @@ to radians before they reach AutoCAD.
 from __future__ import annotations
 
 import math
+import os
 import time
 from typing import Any
 
@@ -24,6 +25,91 @@ PROG_IDS = ("AutoCAD.Application",)
 AC2013_DXF = 61
 # COM errors AutoCAD returns while it is busy (modal dialog, running command)
 _BUSY_HRESULTS = (-2147418111, -2147417846)  # RPC_E_CALL_REJECTED, RPC_E_SERVERCALL_RETRYLATER
+# How long to keep retrying while AutoCAD is busy (a dialog open, the user mid-command).
+BUSY_WAIT_S = float(os.environ.get("AUTOCAD_MCP_COM_BUSY_WAIT", "30"))
+
+BUSY_MSG = (
+    "AutoCAD dang ban qua {s:.0f} giay (co hop thoai dang mo hoac lenh dang chay). "
+    "Dong hop thoai / bam Esc trong AutoCAD roi chay lai. / AutoCAD stayed busy for {s:.0f}s "
+    "(a dialog is open or a command is running)."
+)
+NOT_ACTIVE_MSG = (
+    "Lenh go (LISP/undo/redo) chi chay duoc khi ban ve dich '{name}' la tab dang mo trong AutoCAD. "
+    "Cac thao tac ve thuong van chay ngam. Bam lai tab '{name}' roi chay lai; khong tu doi tab cua ban. "
+    "/ Typed commands need the target drawing '{name}' to be the active tab in AutoCAD."
+)
+NOT_QUIESCENT_MSG = (
+    "AutoCAD dang chay mot lenh (co the ban dang go lenh) qua {s:.0f} giay; khong chen lenh vao giua. "
+    "Bam Esc hoac lam xong lenh roi chay lai. / AutoCAD is in the middle of a command; not interleaving."
+)
+TARGET_CLOSED_MSG = (
+    "Ban ve dich da bi dong. Dung drawing open {{path}} (hoac drawing target) de chon lai; "
+    "MCP khong tu ve sang ban ve khac. / The target drawing was closed; choose it again."
+)
+
+
+def _norm_path(path: str | None) -> str:
+    return (path or "").replace("\\", "/").strip().lower()
+
+
+def same_document(a, b) -> bool:
+    """True when two AcadDocument references are the same drawing."""
+    if a is b:
+        return True
+    try:
+        full_a, full_b = _norm_path(a.FullName), _norm_path(b.FullName)
+        if full_a or full_b:
+            return full_a == full_b
+        return a.Name == b.Name  # unsaved drawings have no FullName
+    except Exception:
+        return False
+
+
+def _hresult(exc) -> int | None:
+    hresult = getattr(exc, "hresult", None)
+    if hresult is None and getattr(exc, "args", None):
+        hresult = exc.args[0]
+    return hresult
+
+
+def wait_quiescent(app, wait: float | None = None, delay: float = 0.25) -> None:
+    """Wait until AutoCAD is idle at the command prompt, so typed input never lands
+    inside a command the user is running. No-op when the app cannot report its state."""
+    if app is None:
+        return
+    wait = BUSY_WAIT_S if wait is None else wait
+    deadline = time.monotonic() + wait
+    while True:
+        try:
+            quiescent = bool(app.GetAcadState().IsQuiescent)
+        except Exception as exc:
+            if _hresult(exc) in _BUSY_HRESULTS:
+                quiescent = False
+            else:
+                return  # older AutoCAD without GetAcadState: best effort
+        if quiescent:
+            return
+        if time.monotonic() >= deadline:
+            raise RuntimeError(NOT_QUIESCENT_MSG.format(s=wait))
+        time.sleep(delay)
+
+
+def guarded_send(doc, text: str, app=None, wait: float | None = None) -> None:
+    """SendCommand to ``doc`` without switching the user's tab or interrupting their command.
+
+    AutoCAD's SendCommand acts on the active drawing (and may activate ``doc`` itself),
+    so it is refused unless ``doc`` is already the active tab, then sent only when idle.
+    """
+    app = app if app is not None else getattr(doc, "Application", None)
+    if app is not None:
+        try:
+            active = app.ActiveDocument
+        except Exception:
+            active = None
+        if active is not None and not same_document(active, doc):
+            raise RuntimeError(NOT_ACTIVE_MSG.format(name=getattr(doc, "Name", "?")))
+        wait_quiescent(app, wait)
+    doc.SendCommand(text if text.endswith("\n") else text + "\n")
 
 _COLOR_MAP = {
     "red": 1, "yellow": 2, "green": 3, "cyan": 4,
@@ -76,6 +162,10 @@ class ComBackend(AutoCADBackend):
         self._app = app
         self._launch = launch
         self._screenshot = None
+        # The drawing MCP works on. Pinned once (first use, drawing open/create/target) and
+        # never silently swapped for whatever tab the user clicks, so the user can keep
+        # working in other drawings or other programs while MCP draws.
+        self._target = None
 
     # ------------------------------------------------------------------ basics
 
@@ -123,6 +213,7 @@ class ComBackend(AutoCADBackend):
                 "drawing": self._call(lambda: doc.Name),
                 "path": self._call(lambda: doc.FullName),
                 "entity_count": self._call(lambda: doc.ModelSpace.Count),
+                "target_is_active_tab": self._is_active(doc),
                 "capabilities": dict(self.capabilities.__dict__),
             })
         except Exception as exc:
@@ -131,23 +222,71 @@ class ComBackend(AutoCADBackend):
     # ----------------------------------------------------------------- helpers
 
     @staticmethod
-    def _call(fn, retries: int = 20, delay: float = 0.25):
-        """Run a COM call, retrying while AutoCAD reports it is busy."""
-        for attempt in range(retries):
+    def _call(fn, wait: float | None = None, delay: float = 0.25):
+        """Run a COM call, retrying while AutoCAD reports it is busy (dialog, running command).
+
+        COM calls need no focus: they keep working while AutoCAD is minimised or another
+        program is in front. Gives up after ``wait`` seconds with a readable message.
+        """
+        wait = BUSY_WAIT_S if wait is None else wait
+        deadline = time.monotonic() + wait
+        while True:
             try:
                 return fn()
             except Exception as exc:  # pywintypes.com_error
-                hresult = getattr(exc, "hresult", None)
-                if hresult is None and getattr(exc, "args", None):
-                    hresult = exc.args[0]
-                if hresult in _BUSY_HRESULTS and attempt < retries - 1:
-                    time.sleep(delay)
-                    continue
-                raise
+                if _hresult(exc) not in _BUSY_HRESULTS:
+                    raise
+                if time.monotonic() >= deadline:
+                    raise RuntimeError(BUSY_MSG.format(s=wait)) from exc
+                time.sleep(delay)
 
     @property
     def _doc(self):
-        return self._call(lambda: self._app.ActiveDocument)
+        """The pinned target drawing (not simply whichever tab is active right now)."""
+        if self._target is None:
+            self._target = self._call(lambda: self._app.ActiveDocument)
+            return self._target
+        target = self._target
+        try:
+            self._call(lambda: target.Name)
+        except RuntimeError:
+            raise
+        except Exception as exc:
+            raise RuntimeError(TARGET_CLOSED_MSG) from exc
+        return target
+
+    def _is_active(self, doc=None) -> bool:
+        doc = doc if doc is not None else self._doc
+        try:
+            return same_document(self._call(lambda: self._app.ActiveDocument), doc)
+        except Exception:
+            return False
+
+    def _send_command(self, text: str) -> None:
+        doc = self._doc
+        self._call(lambda: guarded_send(doc, text, app=self._app))
+
+    def _find_open(self, path: str):
+        docs = self._app.Documents
+        want = _norm_path(path)
+        for i in range(self._call(lambda: docs.Count)):
+            doc = self._call(lambda i=i: docs.Item(i))
+            if _norm_path(self._call(lambda: doc.FullName)) == want:
+                return doc
+        return None
+
+    def _target_payload(self, doc, **extra) -> dict:
+        payload = {
+            "target": self._call(lambda: doc.Name),
+            "path": self._call(lambda: doc.FullName),
+            "target_is_active_tab": self._is_active(doc),
+        }
+        try:
+            payload["read_only"] = bool(self._call(lambda: doc.ReadOnly))
+        except Exception:
+            pass
+        payload.update(extra)
+        return payload
 
     @property
     def _ms(self):
@@ -251,15 +390,41 @@ class ComBackend(AutoCADBackend):
     async def drawing_create(self, name: str | None = None) -> CommandResult:
         def run():
             doc = self._call(lambda: self._app.Documents.Add())
+            self._target = doc
             self._call(lambda: doc.Activate())
-            return CommandResult(ok=True, payload={"name": doc.Name})
+            return CommandResult(ok=True, payload={"name": doc.Name, **self._target_payload(doc)})
         return self._wrap(run)
 
-    async def drawing_open(self, path: str) -> CommandResult:
+    async def drawing_open(self, path: str, activate: bool = True) -> CommandResult:
+        """Open ``path`` (or reuse it when already open) and make it the drawing MCP draws in.
+
+        ``activate`` only switches AutoCAD's own drawing tab so the user can watch; it never
+        brings AutoCAD in front of other programs. Later drawing calls target this document
+        even if the user clicks another tab.
+        """
         def run():
-            doc = self._call(lambda: self._app.Documents.Open(path))
-            self._call(lambda: doc.Activate())
-            return CommandResult(ok=True, payload={"path": doc.FullName})
+            doc = self._find_open(path)
+            reused = doc is not None
+            if doc is None:
+                if not os.path.exists(path):
+                    raise FileNotFoundError(f"Khong thay file / File not found: {path}")
+                doc = self._call(lambda: self._app.Documents.Open(path))
+            self._target = doc
+            if activate:
+                self._call(lambda: doc.Activate())
+            payload = self._target_payload(doc, reused_open_drawing=reused)
+            if payload.get("read_only"):
+                payload["warning"] = ("File dang mo chi doc (co the nguoi/may khac dang mo). Ve duoc nhung "
+                                      "khong luu de len file goc. / Opened read-only.")
+            return CommandResult(ok=True, payload=payload)
+        return self._wrap(run)
+
+    async def drawing_target(self) -> CommandResult:
+        """Pin the drawing that is the active AutoCAD tab right now as MCP's target."""
+        def run():
+            doc = self._call(lambda: self._app.ActiveDocument)
+            self._target = doc
+            return CommandResult(ok=True, payload=self._target_payload(doc))
         return self._wrap(run)
 
     async def drawing_purge(self) -> CommandResult:
@@ -308,7 +473,7 @@ class ComBackend(AutoCADBackend):
 
     async def execute_lisp(self, code: str) -> CommandResult:
         def run():
-            self._call(lambda: self._doc.SendCommand(code.strip() + "\n"))
+            self._send_command(code.strip() + "\n")
             return CommandResult(ok=True, payload={"sent": True, "note": "SendCommand khong tra ve gia tri LISP."})
         return self._wrap(run)
 
@@ -696,20 +861,45 @@ class ComBackend(AutoCADBackend):
 
     # ------------------------------------------------------------------- view
 
+    def _zoom_skipped(self) -> CommandResult | None:
+        # Application.Zoom* acts on the active tab; never zoom the drawing the user is in.
+        if self._is_active():
+            return None
+        return CommandResult(ok=True, payload={
+            "zoomed": False,
+            "note": "Bo qua zoom: ban ve dich khong phai tab dang mo, khong dung vao tab ban dang lam viec. "
+                    "/ Zoom skipped: the target drawing is not the active tab.",
+        })
+
     async def zoom_extents(self) -> CommandResult:
         def run():
+            skipped = self._zoom_skipped()
+            if skipped:
+                return skipped
             self._call(lambda: self._app.ZoomExtents())
             return CommandResult(ok=True, payload={"zoomed": "extents"})
         return self._wrap(run)
 
     async def zoom_window(self, x1, y1, x2, y2) -> CommandResult:
         def run():
+            skipped = self._zoom_skipped()
+            if skipped:
+                return skipped
             self._call(lambda: self._app.ZoomWindow(self._pt(x1, y1), self._pt(x2, y2)))
             return CommandResult(ok=True, payload={"zoomed": [x1, y1, x2, y2]})
         return self._wrap(run)
 
     async def get_screenshot(self) -> CommandResult:
         try:
+            hwnd = int(self._app.HWND)
+            try:
+                import win32gui
+                if win32gui.IsIconic(hwnd):
+                    return CommandResult(ok=False, error=(
+                        "AutoCAD dang thu nho nen anh chup se trong; viec ve van chay binh thuong. "
+                        "Mo lai cua so AutoCAD neu can anh. / AutoCAD is minimised; drawing continues."))
+            except ImportError:
+                pass
             if self._screenshot is None:
                 from autocad_mcp.screenshot import Win32ScreenshotProvider
                 self._screenshot = Win32ScreenshotProvider(int(self._app.HWND))

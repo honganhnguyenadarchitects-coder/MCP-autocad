@@ -107,6 +107,29 @@ Không muốn chuyển qua lại Claude Desktop? Nạp `lisp-code\claude.lsp` r�
 viết yêu cầu, Claude vẽ luôn vào bản vẽ. Cần AutoCAD bản đầy đủ và API key của Anthropic
 (`cai-dat.bat` sẽ hỏi). Chi tiết: **[HUONG-DAN-CLAUDE-LISP.md](HUONG-DAN-CLAUDE-LISP.md)**.
 
+## 4c. Vẽ vào một file chỉ định, bạn xem và vẫn làm việc khác
+
+**AutoCAD bản đầy đủ (COM):**
+
+- Nói với Claude: *"Mở D:\\DuAn\\quay.dwg rồi vẽ vào đó"* → Claude gọi `drawing open` với `{path}`.
+  File đã mở sẵn thì dùng lại tab đó, không mở bản thứ hai. AutoCAD chuyển sang tab đó để bạn xem,
+  nhưng không kéo AutoCAD lên trước chương trình bạn đang dùng.
+- Từ lúc đó MCP luôn vẽ vào file này, kể cả khi bạn bấm sang tab bản vẽ khác, chuyển sang phần mềm khác
+  hay thu nhỏ AutoCAD. Muốn đổi file thì `drawing open` file khác, hoặc bấm vào tab muốn vẽ rồi bảo Claude
+  `drawing target`. Nếu bạn đóng file đích, MCP báo lỗi chứ không vẽ sang file khác.
+- Muốn mở mà không đổi tab bạn đang làm: `{path, activate: false}`.
+- Ba việc vẫn cần tab đích đang mở trong AutoCAD và AutoCAD đang rảnh: lệnh LISP, undo/redo và các bước
+  `ho_so` gõ lệnh (purge, audit…). Nếu tab khác đang mở, MCP báo lỗi chứ không tự đổi tab của bạn. Nếu bạn
+  đang dở một lệnh, MCP chờ tối đa 30 giây (đổi bằng biến `AUTOCAD_MCP_COM_BUSY_WAIT`) rồi báo, không chen
+  vào giữa lệnh của bạn.
+- Zoom chỉ chạy khi tab đích đang mở; nếu không thì bỏ qua để khỏi động vào tab bạn đang làm.
+- AutoCAD thu nhỏ thì vẫn vẽ bình thường, chỉ có ảnh chụp màn hình là không chụp được.
+- Khi MCP đang vẽ, tránh gõ dở chữ trên dòng lệnh của tab đích mà chưa Enter.
+
+**AutoCAD LT:** dùng `system` → `job` (`launch` với `drawing` là file của bạn, file chưa mở ở đâu) như README.
+AutoCAD LT mở một cửa sổ riêng cho file đó và vẽ bằng hàng đợi LISP, không gõ phím, không cần cửa sổ đang được
+chọn. Trong lúc hàng đợi chạy, dòng lệnh của cửa sổ đó thuộc về MCP: bấm Esc ở đó sẽ dừng hàng đợi.
+
 ## 5. Xử lý sự cố
 
 | Hiện tượng | Cách xử lý |
